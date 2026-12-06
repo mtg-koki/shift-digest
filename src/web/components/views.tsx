@@ -1,28 +1,39 @@
+"use client";
+
 import Link from "next/link";
+import { useMemo, type ReactNode } from "react";
 import { formatJst } from "../../shared/date";
-import { CATEGORY_DESCRIPTIONS, CATEGORY_IDS, CATEGORY_LABELS, type Article, type CategoryId, type DailyReport, type DigestIndex } from "../../shared/schema";
+import { CATEGORY_DESCRIPTIONS, CATEGORY_IDS, CATEGORY_LABELS, xUrls, type DailyReport, type Post, type Trend, type Usage } from "../../shared/schema";
 import type { ArchiveView, ReportView, RunStatus } from "../data";
-import { emptyMarks, safeHref, type MarkAction, type Marks } from "../marks";
+import { filterTrends, isInterest, type ReaderFilter } from "../filter";
+import { safeHref, type MarkAction, type Marks } from "../marks";
 
 /**
  * 画面の URL。静的配信（index.html 1 枚）のため、表示内容はクエリで表す。
- *   /                     新着順の一覧（RSS リーダー）と今日の読む候補。&category= &new=1 &interest=1 &unread=1 &hidden=1 で絞り込み
- *   /?view=sources        情報源の状態（最終正常取得・エラー・AI 評価の対象か）と手動リンク
- *   /?view=saved          保存した記事（この端末のブラウザー内）
- *   /?view=archive        日別の記録の一覧
- *   /?date=YYYY-MM-DD     日別の記録（その日の新着と読む候補）。&category= で絞り込み
+ *   /                     今日の X トレンド。&category= &interest=1 &unread=1 &hidden=1 で絞り込み
+ *   /?date=YYYY-MM-DD     その日のトレンド（投稿本文は最新の日だけ）
+ *   /?view=archive        日別の一覧
+ *   /?view=saved          保存したトレンド（この端末のブラウザー内）
+ *   /?view=status         取得状態（X API の使用量・推定費用、AI の使用量）
  */
-export function pageHref(p: { date?: string | null; category?: CategoryId | null; view?: "archive" | "saved" | "sources" }): string {
+export function pageHref(p: { date?: string | null; view?: "archive" | "saved" | "status" }): string {
   const q = new URLSearchParams();
   if (p.view) q.set("view", p.view);
   if (p.date) q.set("date", p.date);
-  if (p.category) q.set("category", p.category);
   const s = q.toString();
   return s ? `/?${s}` : "/";
 }
 
 type Act = (a: MarkAction) => void;
 const noop: Act = () => undefined;
+
+export function ErrorNotice({ message }: { message: string }) {
+  return (
+    <p className="notice notice-error" role="alert">
+      {message}
+    </p>
+  );
+}
 
 export function StatusBar({ status }: { status: RunStatus }) {
   return (
@@ -32,274 +43,276 @@ export function StatusBar({ status }: { status: RunStatus }) {
       </span>
       {status.latestRunFailed && status.lastRun && (
         <p className="notice notice-warn" role="status">
-          {formatJst(status.lastRun.at)} の更新に失敗したため、前回の正常なデータを表示しています。
+          {formatJst(status.lastRun.at)} の更新に失敗したため、前回の正常なデータを表示しています。<Link href={pageHref({ view: "status" })}>取得状態</Link>
         </p>
       )}
     </div>
   );
 }
 
-export function CategoryFilter({ date, active }: { date: string | null; active: CategoryId | null }) {
+/** X のロゴ（X の表示要件: 公式ロゴを見える位置に表示する） */
+export function XLogo({ size = 16 }: { size?: number }) {
   return (
-    <nav className="filter" aria-label="カテゴリで絞り込み">
-      <Link href={pageHref({ date })} className={active === null ? "chip chip-active" : "chip"} aria-current={active === null ? "page" : undefined}>
-        すべて
-      </Link>
-      {CATEGORY_IDS.map((c) => (
-        <Link
-          key={c}
-          href={pageHref({ date, category: c })}
-          className={active === c ? "chip chip-active" : "chip"}
-          aria-current={active === c ? "page" : undefined}
-          title={CATEGORY_DESCRIPTIONS[c]}
-        >
-          {CATEGORY_LABELS[c]}
-        </Link>
-      ))}
-    </nav>
+    <svg className="x-logo" viewBox="0 0 24 24" width={size} height={size} role="img" aria-label="X">
+      <path
+        fill="currentColor"
+        d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"
+      />
+    </svg>
   );
 }
 
-function Meta({ a, isNew = false }: { a: Article; isNew?: boolean }) {
+const ext = { target: "_blank", rel: "noopener noreferrer" } as const;
+
+/** 投稿本文を改変せずに表示し、ハッシュタグだけ X の検索にリンクする（X の表示要件）。HTML は埋め込まない */
+export function PostText({ text }: { text: string }) {
+  const parts = text.split(/([#＃][\p{L}\p{N}\p{M}_ー]+)/u);
   return (
-    <div className="card-meta">
-      {isNew && <span className="badge-new">NEW</span>}
-      <span className={`badge badge-${a.category}`}>{CATEGORY_LABELS[a.category]}</span>
-      <span>{a.sourceName}</span>
-      {a.publishedAt && (
-        <span>
-          公開 <time dateTime={a.publishedAt}>{formatJst(a.publishedAt)}</time>
-        </span>
+    <p className="post-text">
+      {parts.map((p, i) =>
+        i % 2 === 1 ? (
+          <a key={i} href={safeHref(xUrls.search(p.replace(/^＃/, "#"))) ?? undefined} {...ext}>
+            {p}
+          </a>
+        ) : (
+          p
+        ),
       )}
-      {a.interestMatches && a.interestMatches.length > 0 && (
-        <span className="interest" title={`関心テーマ: ${a.interestMatches.map((m) => m.theme).join("、")}（キーワード一致）`}>
-          関心: {a.interestMatches.map((m) => m.keyword).join("・")}
-        </span>
-      )}
-    </div>
+    </p>
   );
 }
 
-/** 元記事へのリンク（新しいタブ）。開いたら既読にする */
-function ArticleLink({ a, act }: { a: Article; act: Act }) {
-  const href = safeHref(a.url);
-  if (!href) return <span>{a.title}</span>;
+/** 代表投稿 1 件。X の表示要件: アイコン・表示名・@ユーザー名（プロフィールへのリンク）、改変しない本文、投稿日時（投稿へのリンク）、X のロゴ */
+export function PostItem({ p }: { p: Post }) {
+  const profile = safeHref(xUrls.profile(p.author.username)) ?? undefined;
+  const permalink = safeHref(xUrls.post(p.author.username, p.id)) ?? undefined;
+  const img = p.author.profileImageUrl ? safeHref(p.author.profileImageUrl) : null;
   return (
-    <a href={href} target="_blank" rel="noopener noreferrer" onClick={() => act({ type: "read", id: a.id })}>
-      {a.title}
-    </a>
+    <li className="post">
+      <div className="post-head">
+        <a href={profile} {...ext} className="post-avatar" aria-hidden="true" tabIndex={-1}>
+          {img ? (
+            // X の画像配信から直接表示する（バッチでは画像を取得・保存しない）
+            <img src={img} alt="" width={36} height={36} loading="lazy" referrerPolicy="no-referrer" />
+          ) : (
+            <span className="post-avatar-fallback">{p.author.name.slice(0, 1)}</span>
+          )}
+        </a>
+        <a href={profile} {...ext} className="post-author">
+          <span className="post-name">{p.author.name}</span> <span className="muted">@{p.author.username}</span>
+        </a>
+        <a href={permalink} {...ext} className="post-x" title="X で投稿を見る">
+          <XLogo />
+        </a>
+      </div>
+      <PostText text={p.text} />
+      <a href={permalink} {...ext} className="post-time muted small">
+        {p.createdAt ? <time dateTime={p.createdAt}>{formatJst(p.createdAt)}</time> : "X で投稿を見る"}
+      </a>
+    </li>
   );
 }
 
-function Actions({ a, date, marks, act }: { a: Article; date: string; marks: Marks; act: Act }) {
-  const read = !!marks.read[a.id];
-  const hidden = !!marks.hidden[a.id];
-  const saved = !!marks.saved[a.id];
+function formatCount(n: number): string {
+  if (n >= 10000) return `${(n / 10000).toFixed(1).replace(/\.0$/, "")}万`;
+  return n.toLocaleString("ja-JP");
+}
+
+function Actions({ t, date, marks, act }: { t: Trend; date: string; marks: Marks; act: Act }) {
+  const read = !!marks.read[t.id];
+  const hidden = !!marks.hidden[t.id];
+  const saved = !!marks.saved[t.id];
   return (
     <div className="actions">
-      <button type="button" onClick={() => act({ type: read ? "unread" : "read", id: a.id })} aria-pressed={read}>
+      <button type="button" onClick={() => act({ type: read ? "unread" : "read", id: t.id })} aria-pressed={read}>
         {read ? "未読に戻す" : "既読にする"}
       </button>
       <button
         type="button"
-        onClick={() => act(saved ? { type: "unsave", id: a.id } : { type: "save", id: a.id, item: { title: a.title, url: a.url, sourceName: a.sourceName, date } })}
+        onClick={() => act(saved ? { type: "unsave", id: t.id } : { type: "save", id: t.id, item: { title: t.name, url: xUrls.search(t.name), sourceName: "X のトレンド", date } })}
         aria-pressed={saved}
       >
         {saved ? "保存を解除" : "保存"}
       </button>
-      <button type="button" onClick={() => act({ type: hidden ? "unhide" : "hide", id: a.id })} aria-pressed={hidden}>
+      <button type="button" onClick={() => act({ type: hidden ? "unhide" : "hide", id: t.id })} aria-pressed={hidden}>
         {hidden ? "再表示" : "非表示"}
       </button>
     </div>
   );
 }
 
-export function RecommendationCard({ a, rank, date, marks, act }: { a: Article; rank: number; date: string; marks: Marks; act: Act }) {
-  const as = a.assessment;
+export function TrendCard({ t, report, marks, act }: { t: Trend; report: DailyReport; marks: Marks; act: Act }) {
+  const a = t.assessment;
+  const search = safeHref(xUrls.search(t.name));
+  const interest = isInterest(t, report.minRelevanceScore);
   return (
-    <article className={marks.read[a.id] ? "card card-read" : "card"}>
-      <Meta a={a} />
-      <h3 className="card-title">
-        <span className="rank">{rank}.</span> <ArticleLink a={a} act={act} />
-      </h3>
-      {as && (
-        <p className="reason">
-          <span className="reason-label">{as.assessor.provider === "bedrock" ? "推薦理由（AI がタイトル等から作成）:" : "推薦理由（キーワード一致から作成）:"}</span> {as.reason}
-          <span className="score" title="関心テーマとの関連度です。記事の正確性・重要性・必読度ではありません。">
-            関心との関連度 {as.relevanceScore}
+    <article className={marks.read[t.id] ? "card card-read" : "card"} aria-labelledby={`t-${t.id}`}>
+      <div className="card-meta">
+        <span className={`badge badge-${t.category}`}>{CATEGORY_LABELS[t.category]}</span>
+        {t.tweetCount !== null && <span>{formatCount(t.tweetCount)}件の投稿（24 時間）</span>}
+        {interest && (
+          <span className="interest" title="関心テーマとの関連（キーワード一致、または AI の関連度）。重要度ではありません。">
+            関心に合いそう{t.interestMatches?.length ? `（${t.interestMatches.map((m) => m.keyword).join("・")}）` : ""}
           </span>
-          {as.assessor.provider === "rules" && <span className="muted">・ルールベース評価（AI 不使用）</span>}
+        )}
+      </div>
+      <h3 className="card-title" id={`t-${t.id}`}>
+        <span className="rank">{t.rank}.</span>{" "}
+        {search ? (
+          <a href={search} {...ext} onClick={() => act({ type: "read", id: t.id })}>
+            {t.name}
+          </a>
+        ) : (
+          t.name
+        )}
+        {marks.read[t.id] && <span className="muted small">（既読）</span>}
+      </h3>
+      {a?.summary && (
+        <p className="card-summary">
+          <span className="reason-label">AI によるまとめ（代表投稿から作成。不正確な場合があります）:</span> {a.summary}
         </p>
       )}
-      <Actions a={a} date={date} marks={marks} act={act} />
+      {a && a.assessor.provider === "bedrock" && (
+        <p className="reason small muted">
+          関心との関連: {a.reason}
+          <span className="score" title="関心テーマとの関連度です。話題の重要性・正確性ではありません。">
+            関連度 {a.relevanceScore}
+          </span>
+        </p>
+      )}
+      {t.posts.length > 0 && (
+        <details className="posts">
+          <summary>代表投稿（{t.posts.length}件）</summary>
+          <ul className="post-list">
+            {t.posts.map((p) => (
+              <PostItem key={p.id} p={p} />
+            ))}
+          </ul>
+        </details>
+      )}
+      {t.postsError && <p className="muted small">{t.postsError}</p>}
+      <Actions t={t} date={report.date} marks={marks} act={act} />
     </article>
   );
 }
 
-export function ArticleRow({ a, date, marks, act, dupTitle, isNew }: { a: Article; date: string; marks: Marks; act: Act; dupTitle?: string; isNew?: boolean }) {
+function Chip({ active, onClick, title, children }: { active: boolean; onClick: () => void; title?: string; children: ReactNode }) {
   return (
-    <li className={marks.read[a.id] ? "row row-read" : "row"}>
-      <Meta a={a} isNew={isNew} />
-      <div className="row-title">
-        <ArticleLink a={a} act={act} />
-        {marks.read[a.id] && <span className="muted">（既読）</span>}
+    <button type="button" className={active ? "chip chip-active" : "chip"} aria-pressed={active} onClick={onClick} title={title}>
+      {children}
+    </button>
+  );
+}
+
+function Filters({ filter, onChange, count, interestCount }: { filter: ReaderFilter; onChange: (f: ReaderFilter) => void; count: number; interestCount: number }) {
+  return (
+    <div className="filters">
+      <div className="filter" role="group" aria-label="カテゴリで絞り込み">
+        <Chip active={filter.category === null} onClick={() => onChange({ ...filter, category: null })}>
+          すべて
+        </Chip>
+        {CATEGORY_IDS.map((c) => (
+          <Chip key={c} active={filter.category === c} onClick={() => onChange({ ...filter, category: c })} title={CATEGORY_DESCRIPTIONS[c]}>
+            {CATEGORY_LABELS[c]}
+          </Chip>
+        ))}
       </div>
-      {dupTitle && <p className="muted small">同じタイトルの記事が他の媒体にもあります</p>}
-      <Actions a={a} date={date} marks={marks} act={act} />
-    </li>
+      <div className="filter" role="group" aria-label="表示の切り替え">
+        <Chip active={filter.interestOnly} onClick={() => onChange({ ...filter, interestOnly: !filter.interestOnly })} title="関心テーマのキーワード一致、または AI の関連度が高いトレンド">
+          関心に合いそう（{interestCount}）
+        </Chip>
+        <Chip active={filter.unreadOnly} onClick={() => onChange({ ...filter, unreadOnly: !filter.unreadOnly })}>
+          未読のみ
+        </Chip>
+        <Chip active={filter.showHidden} onClick={() => onChange({ ...filter, showHidden: !filter.showHidden })}>
+          非表示も表示
+        </Chip>
+        <span className="muted small filter-count" aria-live="polite">
+          {count}件
+        </span>
+      </div>
+    </div>
   );
 }
 
-export function ReportBody({
-  report,
-  category,
-  date,
-  marks = emptyMarks(),
-  act = noop,
-  showHidden = false,
-}: {
-  report: DailyReport;
-  category: CategoryId | null;
-  date: string | null;
-  marks?: Marks;
-  act?: Act;
-  showHidden?: boolean;
-}) {
-  const byId = new Map(report.articles.map((a) => [a.id, a]));
-  const inCat = (a: Article) => !category || a.category === category;
-  const visible = (a: Article) => showHidden || !marks.hidden[a.id];
-  const recs = report.recommendations.map((r) => byId.get(r.articleId)).filter((a): a is Article => !!a && inCat(a) && visible(a));
-  const recIds = new Set(report.recommendations.map((r) => r.articleId));
-  const list = report.articles.filter((a) => !recIds.has(a.id) && inCat(a) && visible(a));
-  const hiddenCount = report.articles.filter((a) => marks.hidden[a.id]).length;
-  const failed = report.sources.filter((s) => !s.ok);
-  const attributions = report.sources.filter((s) => s.attribution);
-  return (
-    <section>
-      <h2 className="report-date">{report.date}</h2>
-      <CategoryFilter date={date} active={category} />
-      {report.status === "partial" && (
-        <p className="notice notice-info">
-          一部の情報源から取得できませんでした（{failed.map((s) => s.name).join("、")}）。取得できた分のみ表示しています。
-        </p>
-      )}
-      {report.sources.length === 0 && <p className="notice notice-info">有効な情報源がありません。情報源の設定（利用条件の確認と有効化）を確認してください。</p>}
-
-      <h3 className="section-title">この日の読む候補</h3>
-      <p className="note">
-        関心テーマ（{report.interests.map((l) => `「${l}」`).join("")}）に合いそうな記事を、<strong>タイトル等に基づいて</strong>選んでいます。本文は読んでいません。
-        関連度は関心との近さで、記事の正確性・重要性・必読度を表すものではありません。
-      </p>
-      {recs.length === 0 ? (
-        <p className="empty">{report.recommendations.length === 0 ? "関心に合いそうな候補は見つかりませんでした。新着一覧をご覧ください。" : "表示できる候補はありません。"}</p>
-      ) : (
-        <div className="cards">
-          {recs.map((a, i) => (
-            <RecommendationCard key={a.id} a={a} rank={i + 1} date={report.date} marks={marks} act={act} />
-          ))}
-        </div>
-      )}
-
-      <h3 className="section-title">この日の新着（{list.length}件）</h3>
-      {list.length === 0 ? (
-        <p className="empty">{report.articles.length === 0 ? "この日の新着記事はありませんでした。" : "表示できる記事はありません。"}</p>
-      ) : (
-        <ul className="rows">
-          {list.map((a) => (
-            <ArticleRow key={a.id} a={a} date={report.date} marks={marks} act={act} dupTitle={a.duplicateOf} />
-          ))}
-        </ul>
-      )}
-      {hiddenCount > 0 && <p className="muted small">非表示にした記事: {hiddenCount}件</p>}
-      {attributions.length > 0 && (
-        <div className="attribution">
-          <h3 className="section-title">出典</h3>
-          <ul>
-            {attributions.map((s) => (
-              <li key={s.id}>{s.attribution}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-    </section>
-  );
-}
-
-/** date: 日付別ページなら YYYY-MM-DD、最新ページなら null（カテゴリ絞り込みのリンク先に使う） */
-export function ReportPage({
+/** トレンド一覧（最新の日・日付別の両方） */
+export function TrendsPage({
   view,
-  category,
-  date,
   marks,
-  act,
-  showHidden,
+  act = noop,
+  filter,
+  onFilter,
+  isLatest,
 }: {
   view: ReportView;
-  category: CategoryId | null;
-  date: string | null;
-  marks?: Marks;
+  marks: Marks;
   act?: Act;
-  showHidden?: boolean;
+  filter: ReaderFilter;
+  onFilter: (f: ReaderFilter) => void;
+  isLatest: boolean;
 }) {
-  switch (view.kind) {
-    case "error":
-      return (
-        <p className="notice notice-error" role="alert">
-          {view.message}
+  const list = useMemo(() => (view.kind === "ok" ? filterTrends(view.report.trends, filter, marks, view.report.minRelevanceScore) : []), [view, filter, marks]);
+  if (view.kind === "error") return <ErrorNotice message={view.message} />;
+  if (view.kind === "no-data")
+    return (
+      <>
+        <StatusBar status={view.status} />
+        <p className="empty">まだデータがありません。最初の更新後に表示されます。</p>
+      </>
+    );
+  if (view.kind === "not-found")
+    return (
+      <>
+        <StatusBar status={view.status} />
+        <p className="empty">{view.date} のデータはありません。</p>
+        <p>
+          <Link href={pageHref({ view: "archive" })}>日別の一覧へ</Link>
         </p>
-      );
-    case "no-data":
-      return (
-        <>
-          <StatusBar status={view.status} />
-          <p className="empty">まだデータがありません。最初の日次更新後に表示されます。</p>
-        </>
-      );
-    case "not-found":
-      return (
-        <>
-          <StatusBar status={view.status} />
-          <p className="empty">{view.date} のデータはありません。</p>
-          <p>
-            <Link href={pageHref({ view: "archive" })}>過去の日付一覧へ</Link>
-          </p>
-        </>
-      );
-    case "ok":
-      return (
-        <>
-          <StatusBar status={view.status} />
-          <ReportBody report={view.report} category={category} date={date} marks={marks} act={act} showHidden={showHidden} />
-        </>
-      );
-  }
-}
-
-export function ArchiveList({ index }: { index: DigestIndex }) {
-  const dates = [...index.dates].sort((a, b) => b.date.localeCompare(a.date));
+      </>
+    );
+  const { report } = view;
+  const visible = report.trends.filter((t) => !marks.hidden[t.id]);
+  const interestCount = visible.filter((t) => isInterest(t, report.minRelevanceScore)).length;
+  const unreadShown = list.filter((t) => !marks.read[t.id]).map((t) => t.id);
+  const hasAi = report.trends.some((t) => t.assessment?.assessor.provider === "bedrock");
   return (
-    <ul className="archive">
-      {dates.map((d) => (
-        <li key={d.date}>
-          <Link href={pageHref({ date: d.date })}>{d.date}</Link>
-          <span className="archive-count">
-            候補 {d.recommendationCount}件・新着 {d.articleCount}件
-          </span>
-          {d.status === "partial" && <span className="archive-note">一部取得失敗</span>}
-        </li>
-      ))}
-    </ul>
+    <>
+      <StatusBar status={view.status} />
+      <h2 className="report-date">
+        <XLogo size={18} /> {isLatest ? "今日の" : `${report.date} の`}トレンド <span className="muted small">（{report.location.name}・{report.date}）</span>
+      </h2>
+      <p className="note">
+        X のトレンド上位と、それぞれの代表的な公開投稿です。
+        {hasAi ? "まとめは AI（Amazon Bedrock）が代表投稿から作ったもので、不正確な場合があります。" : ""}
+        関連度は関心テーマ（{report.interests.map((l) => `「${l}」`).join("")}）との近さで、話題の重要性・正確性ではありません。
+      </p>
+      {report.status === "partial" && <p className="notice notice-info">一部のトレンドで代表投稿を取得できませんでした。</p>}
+      {report.postsRemoved && <p className="notice notice-info">投稿の本文は、X 上での削除・変更に合わせるため最新の日だけ表示しています（この日はトレンド名とまとめのみ）。</p>}
+      <Filters filter={filter} onChange={onFilter} count={list.length} interestCount={interestCount} />
+      {list.length === 0 ? (
+        <p className="empty">{report.trends.length === 0 ? "トレンドはありませんでした。" : "条件に合うトレンドはありません。"}</p>
+      ) : (
+        <div className="cards">
+          {list.map((t) => (
+            <TrendCard key={t.id} t={t} report={report} marks={marks} act={act} />
+          ))}
+        </div>
+      )}
+      {unreadShown.length > 0 && (
+        <p className="list-actions">
+          <button type="button" className="chip" onClick={() => act({ type: "readMany", ids: unreadShown })}>
+            表示中の未読 {unreadShown.length}件をすべて既読にする
+          </button>
+        </p>
+      )}
+    </>
   );
 }
 
 export function ArchivePage({ view }: { view: ArchiveView }) {
   switch (view.kind) {
     case "error":
-      return (
-        <p className="notice notice-error" role="alert">
-          {view.message}
-        </p>
-      );
+      return <ErrorNotice message={view.message} />;
     case "no-data":
       return (
         <>
@@ -307,14 +320,24 @@ export function ArchivePage({ view }: { view: ArchiveView }) {
           <p className="empty">まだデータがありません。</p>
         </>
       );
-    case "ok":
+    case "ok": {
+      const dates = [...view.index.dates].sort((a, b) => b.date.localeCompare(a.date));
       return (
         <>
           <StatusBar status={view.status} />
-          <h2 className="report-date">過去の日付</h2>
-          <ArchiveList index={view.index} />
+          <h2 className="report-date">日別のトレンド</h2>
+          <ul className="archive">
+            {dates.map((d) => (
+              <li key={d.date}>
+                <Link href={pageHref({ date: d.date })}>{d.date}</Link>
+                <span className="archive-count">トレンド {d.trendCount}件</span>
+                {d.status === "partial" && <span className="archive-note">一部の代表投稿を取得できず</span>}
+              </li>
+            ))}
+          </ul>
         </>
       );
+    }
   }
 }
 
@@ -322,10 +345,10 @@ export function SavedPage({ marks, act = noop }: { marks: Marks; act?: Act }) {
   const items = Object.entries(marks.saved).sort(([, a], [, b]) => b.savedAt.localeCompare(a.savedAt));
   return (
     <section>
-      <h2 className="report-date">保存した記事</h2>
+      <h2 className="report-date">保存したトレンド</h2>
       <p className="note">保存・既読・非表示はこのブラウザーの中だけに記録されます（他の端末とは同期しません）。</p>
       {items.length === 0 ? (
-        <p className="empty">保存した記事はありません。</p>
+        <p className="empty">保存したトレンドはありません。</p>
       ) : (
         <ul className="rows">
           {items.map(([id, s]) => {
@@ -334,9 +357,9 @@ export function SavedPage({ marks, act = noop }: { marks: Marks; act?: Act }) {
               <li key={id} className="row">
                 <div className="card-meta">
                   <span>{s.sourceName}</span>
-                  <span>{s.date}</span>
+                  <Link href={pageHref({ date: s.date })}>{s.date}</Link>
                 </div>
-                <div className="row-title">{href ? <a href={href} target="_blank" rel="noopener noreferrer">{s.title}</a> : s.title}</div>
+                <div className="row-title">{href ? <a href={href} {...ext}>{s.title}</a> : s.title}</div>
                 <div className="actions">
                   <button type="button" onClick={() => act({ type: "unsave", id })}>
                     保存を解除
@@ -351,7 +374,65 @@ export function SavedPage({ marks, act = noop }: { marks: Marks; act?: Act }) {
   );
 }
 
-export function parseCategory(v: string | string[] | undefined): CategoryId | null {
-  const s = Array.isArray(v) ? v[0] : v;
-  return (CATEGORY_IDS as readonly string[]).includes(s ?? "") ? (s as CategoryId) : null;
+function UsageTable({ usage }: { usage: Usage }) {
+  const rows: Array<[string, string]> = [
+    ["X API のリクエスト", `${usage.xRequests}回（うちトレンド ${usage.xTrendRequests}回）`],
+    ["X API で読んだ投稿", `${usage.xPostReads}件`],
+    ["X API で読んだユーザー", `${usage.xUserReads}件`],
+    ["X API の推定費用（上限値）", `$${usage.xEstimatedUsd.toFixed(3)}`],
+    ["AI（Bedrock）の呼び出し", `${usage.aiCalls}回（トレンド ${usage.aiTrends}件）`],
+    ["AI のトークン", `入力 ${usage.inputTokens.toLocaleString("ja-JP")}・出力 ${usage.outputTokens.toLocaleString("ja-JP")}`],
+  ];
+  return (
+    <div className="table-wrap">
+      <table className="sources">
+        <tbody>
+          {rows.map(([k, v]) => (
+            <tr key={k}>
+              <th scope="row">{k}</th>
+              <td>{v}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+const RUN_LABELS = { ok: "成功", partial: "一部失敗", failed: "失敗", skipped: "省略（別の実行中）" } as const;
+
+/** 取得状態（直近の実行・使用量・推定費用） */
+export function StatusPage({ view }: { view: ReportView }) {
+  if (view.kind === "error") return <ErrorNotice message={view.message} />;
+  const lr = view.status.lastRun;
+  return (
+    <section>
+      <StatusBar status={view.status} />
+      <h2 className="report-date">取得状態</h2>
+      <p className="note">
+        X API（従量課金）の推定費用は公式の単価から計算した上限値です。同じ日に同じ投稿・ユーザーを読んだ分は X 側で重複除外されるため、実際の請求はこれ以下になる見込みです。実際の請求額は X の Developer Console で確認してください。
+      </p>
+      <h3 className="section-title">直近の実行</h3>
+      {lr ? (
+        <>
+          <p>
+            <time dateTime={lr.at}>{formatJst(lr.at)}</time>（JST）: {RUN_LABELS[lr.status]}
+            {lr.message && <span className="error-text">（{lr.message}）</span>}
+          </p>
+          {lr.usage && <UsageTable usage={lr.usage} />}
+        </>
+      ) : (
+        <p className="empty">まだ実行されていません。</p>
+      )}
+      {view.kind === "ok" && (
+        <>
+          <h3 className="section-title">最新のデータ（{view.report.date}）</h3>
+          <p className="small muted">
+            地域: {view.report.location.name}（WOEID {view.report.location.woeid}）・トレンド {view.report.trends.length}件・代表投稿{" "}
+            {view.report.trends.reduce((n, t) => n + t.posts.length, 0)}件
+          </p>
+        </>
+      )}
+    </section>
+  );
 }

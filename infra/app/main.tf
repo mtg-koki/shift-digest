@@ -290,6 +290,9 @@ data "aws_ecr_image" "batch" {
 }
 
 locals {
+  x_token_param     = var.x_bearer_token_parameter != "" ? var.x_bearer_token_parameter : "/${local.p}/x-bearer-token"
+  x_token_param_arn = "arn:${local.partition}:ssm:${local.region}:${local.account_id}:parameter${local.x_token_param}"
+
   image_uri = "${data.aws_ecr_repository.batch.repository_url}@${data.aws_ecr_image.batch.image_digest}"
 
   # ---- Bedrock の IAM リソース ----
@@ -357,6 +360,22 @@ data "aws_iam_policy_document" "batch" {
     actions   = ["s3:ListBucket"]
     resources = [aws_s3_bucket.internal.arn]
   }
+  # X API の Bearer Token（SSM SecureString）。このパラメーターだけ読める。復号は SSM 経由に限る
+  statement {
+    sid       = "XTokenParameter"
+    actions   = ["ssm:GetParameter"]
+    resources = [local.x_token_param_arn]
+  }
+  statement {
+    sid       = "XTokenDecrypt"
+    actions   = ["kms:Decrypt"]
+    resources = ["arn:${local.partition}:kms:${local.region}:${local.account_id}:key/*"]
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values   = ["ssm.${local.region}.amazonaws.com"]
+    }
+  }
   statement {
     sid       = "NotifyFailure"
     actions   = ["sns:Publish"]
@@ -403,7 +422,7 @@ resource "aws_iam_role_policy" "batch" {
 
 resource "aws_lambda_function" "batch" {
   function_name = local.function_name
-  description   = "Daily RSS collection and interest ranking (${var.bedrock_model_id != "" ? var.bedrock_model_id : "rules"})"
+  description   = "Daily X trends digest (${var.bedrock_model_id != "" ? var.bedrock_model_id : "rules"})"
   role          = aws_iam_role.batch.arn
   package_type  = "Image"
   image_uri     = local.image_uri
@@ -421,6 +440,8 @@ resource "aws_lambda_function" "batch" {
       INTERNAL_BUCKET  = aws_s3_bucket.internal.bucket
       AI_PROVIDER      = local.bedrock_enabled ? "bedrock" : "mock"
       BEDROCK_MODEL_ID = var.bedrock_model_id
+      # X API の Bearer Token は値ではなくパラメーター名だけを渡す（値は実行時に SSM から読む）
+      X_BEARER_TOKEN_PARAM = local.x_token_param
       # Lambda の上限（timeout）より余裕をもって打ち切る。実際は残り時間からも計算する
       BATCH_MAX_RUNTIME_MS = tostring((var.lambda_timeout_seconds - 120) * 1000)
     })
@@ -447,7 +468,7 @@ resource "aws_lambda_function_event_invoke_config" "batch" {
 }
 
 # =====================================================================
-# EventBridge Scheduler（既定 7:00・12:00・18:00 Asia/Tokyo）
+# EventBridge Scheduler（既定 毎日 7:00 Asia/Tokyo）
 # =====================================================================
 data "aws_iam_policy_document" "scheduler_trust" {
   statement {

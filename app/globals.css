@@ -127,3 +127,19 @@ table.sources th { color: var(--muted); font-weight: 600; white-space: nowrap; }
 .day-heading { font-size: 0.95rem; margin: 18px 0 2px; padding-bottom: 4px; border-bottom: 2px solid var(--line); }
 .list-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 button.chip:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* X トレンド */
+.badge-other { color: var(--muted); }
+.x-logo { vertical-align: -2px; }
+.posts { margin: 6px 0 10px; }
+.posts > summary { cursor: pointer; color: var(--accent); font-size: 0.9rem; }
+.post-list { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 8px; }
+.post { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.post-head { display: flex; align-items: center; gap: 8px; }
+.post-avatar img, .post-avatar-fallback { width: 36px; height: 36px; border-radius: 50%; display: block; }
+.post-avatar-fallback { background: var(--line); color: var(--fg); text-align: center; line-height: 36px; font-weight: 700; }
+.post-author { text-decoration: none; color: var(--fg); min-width: 0; overflow-wrap: anywhere; }
+.post-name { font-weight: 700; }
+.post-x { margin-left: auto; color: var(--fg); }
+.post-text { margin: 6px 0 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.post-time { text-decoration: none; }

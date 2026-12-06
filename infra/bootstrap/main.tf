@@ -180,6 +180,22 @@ data "aws_iam_policy_document" "app_boundary" {
     actions   = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
     resources = ["*"]
   }
+  # X API の Bearer Token（SSM SecureString）。<prefix>/ 配下のパラメーターだけ。復号は SSM 経由に限る
+  statement {
+    sid       = "AppParameters"
+    actions   = ["ssm:GetParameter"]
+    resources = ["arn:${local.partition}:ssm:${local.region}:${local.account_id}:parameter/${local.p}/*"]
+  }
+  statement {
+    sid       = "AppParameterDecrypt"
+    actions   = ["kms:Decrypt"]
+    resources = ["arn:${local.partition}:kms:${local.region}:${local.account_id}:key/*"]
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values   = ["ssm.${local.region}.amazonaws.com"]
+    }
+  }
   statement {
     sid       = "Notify"
     actions   = ["sns:Publish"]
