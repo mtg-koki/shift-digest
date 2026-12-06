@@ -1,12 +1,14 @@
 import type { AssessorInfo } from "../../shared/schema";
 
-/** AI に渡す情報（これ以外は渡さない。URL・本文・説明文は渡さない） */
+/**
+ * AI に渡す情報（これ以外は渡さない）。
+ * 投稿 ID・投稿者・URL は渡さない。投稿本文は長さを切って渡す（画面の表示は原文のまま）。
+ */
 export interface AssessInput {
-  articleId: string;
-  title: string;
-  sourceName: string;
-  /** 存在する場合のみ */
-  publishedAt: string | null;
+  trendId: string;
+  name: string;
+  tweetCount: number | null;
+  posts: string[];
 }
 
 export interface AssessResult {

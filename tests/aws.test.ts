@@ -54,10 +54,10 @@ describe("S3Storage", () => {
     await storage.putText(STORAGE_KEYS.index, "{}");
     await storage.putText(STORAGE_KEYS.report("2026-11-21"), "{}");
     await storage.putText(STORAGE_KEYS.state, "{}");
-    expect([...s3.objects.keys()].sort()).toEqual(["internal/state/seen.json", "site/data/index.json", "site/data/reports/2026-11-21.json"]);
+    expect([...s3.objects.keys()].sort()).toEqual(["internal/state/trends.json", "site/data/index.json", "site/data/reports/2026-11-21.json"]);
     expect(s3.objects.get("site/data/index.json")!.cacheControl).toBe("private, no-cache");
     expect(s3.objects.get("site/data/reports/2026-11-21.json")!.cacheControl).toBe("private, no-cache");
-    expect(s3.objects.get("internal/state/seen.json")!.cacheControl).toBeUndefined();
+    expect(s3.objects.get("internal/state/trends.json")!.cacheControl).toBeUndefined();
     expect(s3.objects.get("site/data/index.json")!.contentType).toBe("application/json; charset=utf-8");
     // 内部キーは公開バケットに書かれない
     expect(await new S3Storage(s3, { bucket: "site", prefix: "data/" }).getText(STORAGE_KEYS.state)).toBeNull();
@@ -96,7 +96,7 @@ function converseResult(text: string, stopReason = "end_turn") {
 }
 
 const ID = "0123456789abcdef";
-const input = [{ articleId: ID, title: "AIエージェントの新サービス", sourceName: "S", publishedAt: null }];
+const input = [{ trendId: ID, name: "#AIエージェント", tweetCount: 5000, posts: ["新サービスが出た"] }];
 
 describe("BedrockAssessor", () => {
   it("calls Converse with model id, system prompt, token limit and temperature 0; records usage", async () => {
@@ -104,7 +104,7 @@ describe("BedrockAssessor", () => {
     const client = {
       send: async (c: unknown) => {
         sent.push(c as ConverseCommand);
-        return converseResult(`{"assessments":[{"articleId":"${ID}","category":"ai","relevanceScore":80,"reason":"関心テーマのAIエージェントに関する新サービスのため","assessmentBasis":"metadata_only"}]}`);
+        return converseResult(`{"trends":[{"trendId":"${ID}","category":"ai","summary":"新サービスについての投稿が多い","relevanceScore":80,"reason":"関心テーマのAIエージェントに関係するため"}]}`);
       },
     };
     const s = new BedrockAssessor({ modelId: "jp.anthropic.claude-haiku-5-5", maxOutputTokens: 1024, maxRetries: 2, timeoutMs: 60000 }, client as never);
@@ -116,18 +116,18 @@ describe("BedrockAssessor", () => {
     expect(i.modelId).toBe("jp.anthropic.claude-haiku-5-5");
     expect(i.inferenceConfig).toEqual({ maxTokens: 1024, temperature: 0 });
     expect(i.system?.[0]).toHaveProperty("text");
-    // 記事は <articles> 内の JSON データとして渡す（ID・タイトル・媒体名・公開日時と関心テーマのみ）
+    // トレンドは <trends> 内の JSON データとして渡す（ID・トレンド名・投稿数・投稿本文と関心テーマのみ）
     const text = (i.messages![0]!.content![0] as { text: string }).text;
-    expect(text).toMatch(/^<articles>\n\{/);
-    expect(JSON.parse(text.replace(/^<articles>\n|\n<\/articles>$/g, ""))).toEqual({
+    expect(text).toMatch(/^<trends>\n\{/);
+    expect(JSON.parse(text.replace(/^<trends>\n|\n<\/trends>$/g, ""))).toEqual({
       interests: ["AIエージェント"],
-      articles: [{ articleId: ID, title: "AIエージェントの新サービス", source: "S", publishedAt: null }],
+      trends: [{ trendId: ID, name: "#AIエージェント", tweetCount: 5000, posts: ["新サービスが出た"] }],
     });
     expect(i).not.toHaveProperty("toolConfig");
   });
 
   it("treats max_tokens as rejected but keeps token usage", async () => {
-    const client = { send: async () => converseResult('{"assessments":[', "max_tokens") };
+    const client = { send: async () => converseResult('{"trends":[', "max_tokens") };
     const s = new BedrockAssessor({ modelId: "m", maxOutputTokens: 128, maxRetries: 0, timeoutMs: 5000 }, client as never);
     await expect(s.assess(input, [], new AbortController().signal)).rejects.toMatchObject({ usage: { inputTokens: 321, outputTokens: 45 } });
   });
@@ -142,22 +142,17 @@ describe("BedrockAssessor", () => {
 
 // ---- Lambda handler ----
 describe("Lambda handler", () => {
-  it("passes force and a runtime limit below the remaining time; throws on failed", async () => {
-    let seen: { force: boolean; maxRuntimeMs?: number } | undefined;
-    const ok = await handleEvent({ force: true }, 900_000, async (o) => {
+  it("passes a runtime limit below the remaining time; throws on failed", async () => {
+    let seen: { maxRuntimeMs?: number } | undefined;
+    const usage = { xRequests: 0, xTrendRequests: 0, xPostReads: 0, xUserReads: 0, xEstimatedUsd: 0, aiCalls: 0, aiTrends: 0, inputTokens: 0, outputTokens: 0 };
+    const ok = await handleEvent({}, 900_000, async (o) => {
       seen = o;
-      return { status: "ok", date: "2026-11-21", articles: 0, recommendations: 0, usage: { aiCalls: 0, aiArticles: 0, inputTokens: 0, outputTokens: 0 } };
+      return { status: "ok", date: "2026-11-21", trends: 0, usage };
     });
     expect(ok.status).toBe("ok");
-    expect(seen).toMatchObject({ force: true, maxRuntimeMs: 810_000 });
-    await expect(handleEvent({}, 900_000, async () => ({ status: "skipped", date: "d", reason: "locked" }))).resolves.toMatchObject({ status: "skipped" });
-    await expect(handleEvent({}, 900_000, async () => ({ status: "failed", date: "d", reason: "all sources failed" }))).rejects.toThrow("all sources failed");
-    // EventBridge Scheduler の既定入力・不正な値では force にしない
-    await handleEvent(null, 900_000, async (o) => {
-      seen = o;
-      return { status: "skipped", date: "d", reason: "already-exists" };
-    });
-    expect(seen!.force).toBe(false);
+    expect(seen).toEqual({ maxRuntimeMs: 810_000 });
+    await expect(handleEvent(null, 900_000, async () => ({ status: "skipped", date: "d", reason: "locked" }))).resolves.toMatchObject({ status: "skipped" });
+    await expect(handleEvent({}, 900_000, async () => ({ status: "failed", date: "d", reason: "HTTP 429" }))).rejects.toThrow("HTTP 429");
   });
 });
 

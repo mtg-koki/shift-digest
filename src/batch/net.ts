@@ -4,7 +4,7 @@ import https from "node:https";
 import { BlockList, isIP } from "node:net";
 
 /**
- * 外部 URL（RSS の URL・リダイレクト先）は信頼できない入力として扱う。
+ * 外部への接続（X API）はこの検査を通す。接続先・リダイレクト先は信頼できない入力として扱う。
  * - https のみ（http は不可）
  * - 接続先 IP を名前解決の時点で検査し、内部・ループバック・リンクローカル（メタデータエンドポイント）等を拒否
  *   （検査済みのアドレスにそのまま接続するため DNS rebinding も防ぐ）
@@ -104,6 +104,8 @@ export interface SafeFetchOptions {
   maxRedirects: number;
   userAgent: string;
   accept?: string;
+  /** 追加のリクエストヘッダー（Authorization 等。値はログに出さない） */
+  headers?: Record<string, string>;
   /** 条件付き GET（前回の ETag / Last-Modified）。変更がなければ 304 を返す */
   ifNoneMatch?: string;
   ifModifiedSince?: string;
@@ -135,6 +137,7 @@ function requestOnce(u: URL, opts: SafeFetchOptions, deadline: number): Promise<
           "user-agent": opts.userAgent,
           accept: opts.accept ?? "*/*",
           "accept-encoding": "identity",
+          ...opts.headers,
           ...(opts.ifNoneMatch ? { "if-none-match": opts.ifNoneMatch } : {}),
           ...(opts.ifModifiedSince ? { "if-modified-since": opts.ifModifiedSince } : {}),
         },

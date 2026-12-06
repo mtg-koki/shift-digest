@@ -1,6 +1,17 @@
 {
-  "schemaVersion": 2,
-  "at": "2026-11-22T10:47:10.408Z",
-  "date": "2026-11-22",
-  "status": "partial"
+  "schemaVersion": 3,
+  "at": "2026-12-06T13:23:01.229Z",
+  "date": "2026-12-06",
+  "status": "ok",
+  "usage": {
+    "xRequests": 6,
+    "xTrendRequests": 1,
+    "xPostReads": 15,
+    "xUserReads": 15,
+    "xEstimatedUsd": 0.235,
+    "aiCalls": 0,
+    "aiTrends": 0,
+    "inputTokens": 0,
+    "outputTokens": 0
+  }
 }

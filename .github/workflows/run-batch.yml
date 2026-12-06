@@ -1,15 +1,10 @@
 # バッチの手動実行（Lambda を非同期で 1 回起動するだけ。Terraform もデプロイも行わない）。
-# Bedrock の従量課金が発生し得るため、承認必須の Environment "production" で実行する。
-# 何度実行してもよい（取得して一覧を更新し、当日分に追記する）。評価はキャッシュを再利用し、AI 呼び出しは日次上限内に収まる。
+# X API（従量課金）と Bedrock の課金が発生するため、Environment "production" で実行する。
+# 同じ日に実行すると当日分を作り直す（X API の課金は実行ごとに発生。1 日の投稿読み取り上限は再実行を含めて守られる）。
 name: Run daily batch
 
 on:
   workflow_dispatch:
-    inputs:
-      force:
-        description: 条件付き GET を使わずに全件取り直す（評価キャッシュは再利用）
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -32,9 +27,7 @@ jobs:
       - name: Invoke (async)
         env:
           FN: ${{ vars.BATCH_FUNCTION_NAME }}
-          FORCE: ${{ inputs.force }}
         run: |
-          payload=$([ "$FORCE" = "true" ] && echo '{"force":true}' || echo '{}')
           aws lambda invoke --function-name "$FN" --invocation-type Event \
-            --cli-binary-format raw-in-base64-out --payload "$payload" /dev/null
-          echo "Invoked $FN with $payload. Logs: aws logs tail /aws/lambda/$FN --since 30m" >> "$GITHUB_STEP_SUMMARY"
+            --cli-binary-format raw-in-base64-out --payload '{}' /dev/null
+          echo "Invoked $FN. Logs: aws logs tail /aws/lambda/$FN --since 30m" >> "$GITHUB_STEP_SUMMARY"

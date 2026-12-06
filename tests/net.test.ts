@@ -1,69 +1,7 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { decodeFeed, parseFeed } from "../src/batch/feed";
 import { assertSafeUrl, guardedLookup, isBlockedAddress, safeFetch } from "../src/batch/net";
-import { toCandidate } from "../src/batch/select";
-import { source } from "./helpers";
-
-describe("parseFeed (metadata only)", () => {
-  it("parses RSS 2.0 title/link/date/categories and drops description", () => {
-    const items = parseFeed(`<?xml version="1.0"?><rss version="2.0"><channel>
-      <item><title>Hello &amp; World</title><link>https://example.com/a</link>
-      <description>&lt;p&gt;Body text&lt;/p&gt;</description><category>AI</category><category>Cloud</category>
-      <pubDate>Fri, 20 Nov 2026 09:00:00 +0900</pubDate><enclosure url="https://example.com/a.jpg"/></item>
-      <item><title>No date</title><link>https://example.com/b</link></item>
-    </channel></rss>`);
-    expect(items).toEqual([
-      { title: "Hello & World", link: "https://example.com/a", publishedAt: "2026-11-20T00:00:00.000Z", categories: ["AI", "Cloud"] },
-      { title: "No date", link: "https://example.com/b", publishedAt: null, categories: [] },
-    ]);
-    expect(JSON.stringify(items)).not.toContain("Body");
-  });
-
-  it("parses RSS 1.0 (RDF) with dc:date and dc:subject", () => {
-    const items = parseFeed(`<?xml version="1.0"?><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/">
-      <channel><title>c</title></channel>
-      <item><title>報道発表</title><link>https://example.go.jp/x.html</link><dc:date>2026-11-20T10:00:00+09:00</dc:date><dc:subject>制度</dc:subject></item>
-    </rdf:RDF>`);
-    expect(items).toEqual([{ title: "報道発表", link: "https://example.go.jp/x.html", publishedAt: "2026-11-20T01:00:00.000Z", categories: ["制度"] }]);
-  });
-
-  it("parses Atom with alternate link and category terms", () => {
-    const items = parseFeed(`<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom">
-      <entry><title>T</title><link rel="self" href="https://example.com/self"/><link rel="alternate" href="https://example.com/alt"/>
-      <summary>S</summary><category term="ml"/><updated>2026-11-20T00:00:00Z</updated></entry></feed>`);
-    expect(items).toEqual([{ title: "T", link: "https://example.com/alt", publishedAt: "2026-11-20T00:00:00.000Z", categories: ["ml"] }]);
-  });
-
-  it("strips markup and control characters from titles", () => {
-    const [item] = parseFeed(`<rss><channel><item><title>&lt;img src=x onerror=alert(1)&gt;危険‮な&lt;script&gt;alert(1)&lt;/script&gt;タイトル</title><link>https://example.com/x</link></item></channel></rss>`);
-    expect(item!.title).toBe("危険 な タイトル");
-  });
-
-  it("rejects DTD entity declarations (XXE / entity expansion)", () => {
-    const xxe = `<?xml version="1.0"?><!DOCTYPE r [<!ENTITY x SYSTEM "file:///etc/passwd">]><rss><channel><item><title>&x;</title><link>https://e.com</link></item></channel></rss>`;
-    expect(() => parseFeed(xxe)).toThrow(/not allowed/);
-    const bomb = `<?xml version="1.0"?><!DOCTYPE r [<!ENTITY a "aaaa"><!ENTITY b "&a;&a;&a;">]><rss/>`;
-    expect(() => parseFeed(bomb)).toThrow(/not allowed/);
-  });
-
-  it("throws on non-feed or malformed content", () => {
-    expect(() => parseFeed("<html><body>not a feed</body></html>")).toThrow();
-  });
-
-  it("decodes Shift_JIS declared feeds", () => {
-    const head = new TextEncoder().encode('<?xml version="1.0" encoding="Shift_JIS"?><rss version="2.0"><channel><item><title>');
-    const sjis = new Uint8Array([0x91, 0x8d, 0x96, 0xb1]); // 総務
-    const tail = new TextEncoder().encode("</title><link>https://example.go.jp/a</link></item></channel></rss>");
-    expect(parseFeed(decodeFeed(new Uint8Array([...head, ...sjis, ...tail]), null))[0]!.title).toBe("総務");
-  });
-
-  it("rejects non-http(s) article links", () => {
-    expect(toCandidate({ title: "t", link: "javascript:alert(1)", publishedAt: null, categories: [] }, source("s"), true)).toBeNull();
-    expect(toCandidate({ title: "t", link: "data:text/html,x", publishedAt: null, categories: [] }, source("s"), true)).toBeNull();
-  });
-});
 
 describe("network guard (SSRF)", () => {
   it("blocks internal, loopback, link-local/metadata and mapped addresses", () => {
@@ -96,6 +34,7 @@ describe("network guard (SSRF)", () => {
     beforeAll(async () => {
       server = createServer((req, res) => {
         if (req.url === "/ok") return res.end("<rss/>");
+        if (req.url === "/headers") return res.end(JSON.stringify({ authorization: req.headers.authorization ?? null }));
         if (req.url === "/big") return res.end("x".repeat(5000));
         if (req.url === "/etag") {
           if (req.headers["if-none-match"] === '"v1"') return res.writeHead(304, { etag: '"v1"' }).end();
@@ -139,6 +78,12 @@ describe("network guard (SSRF)", () => {
       await expect(safeFetch(`${base}/to-metadata`, opts())).rejects.toThrow(/not allowed/);
       await expect(safeFetch(`${base}/loop`, opts())).rejects.toThrow(/too many redirects/);
       await expect(safeFetch(`${base}/missing`, opts())).rejects.toThrow(/HTTP 500/);
+    });
+
+    it("sends extra request headers (e.g. Authorization) and does not follow redirects when maxRedirects is 0", async () => {
+      const res = await safeFetch(`${base}/headers`, opts({ headers: { authorization: "Bearer test" } }));
+      expect(JSON.parse(new TextDecoder().decode(res.body))).toEqual({ authorization: "Bearer test" });
+      await expect(safeFetch(`${base}/loop`, opts({ maxRedirects: 0 }))).rejects.toThrow(/too many redirects/);
     });
 
     it("sends conditional GET headers and accepts 304 only for conditional requests", async () => {

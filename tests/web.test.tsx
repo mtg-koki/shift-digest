@@ -1,278 +1,238 @@
 import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { DailyReportSchema, FeedSnapshotSchema, STORAGE_KEYS } from "../src/shared/schema";
+import { DailyReportSchema, DigestIndexSchema, emptyUsage, LastRunSchema, STORAGE_KEYS, type DailyReport, type Trend } from "../src/shared/schema";
 import { DigestReader } from "../src/web/data";
-import { ArchivePage, ReportPage, SavedPage } from "../src/web/components/views";
-import { ReaderPage, SourcesPage } from "../src/web/components/reader";
-import { emptyFilter, filterArticles, filterFromQuery, filterToQuery, isNewSince } from "../src/web/filter";
-import { dayHeading } from "../src/web/components/reader";
-import { nextVisit, parseVisit, SAME_VISIT_MS } from "../src/web/visit";
+import { ArchivePage, PostItem, PostText, SavedPage, StatusPage, TrendsPage } from "../src/web/components/views";
+import { emptyFilter, filterFromQuery, filterToQuery, filterTrends, isInterest } from "../src/web/filter";
 import { applyMark, emptyMarks, parseMarks, safeHref } from "../src/web/marks";
-import { tmpStorage } from "./helpers";
+import { post, tmpStorage } from "./helpers";
 
 vi.spyOn(console, "error").mockImplementation(() => undefined);
 
 const sampleIndex = readFileSync("sample-data/index.json", "utf8");
-const DATE = JSON.parse(sampleIndex).latestDate as string;
-const sampleReport = readFileSync(`sample-data/reports/${DATE}.json`, "utf8");
-const sampleFeed = readFileSync("sample-data/feed.json", "utf8");
+const SAMPLE_DATE = JSON.parse(sampleIndex).latestDate as string;
+const sampleReport = readFileSync(`sample-data/reports/${SAMPLE_DATE}.json`, "utf8");
 
-async function seeded(report = sampleReport) {
+const DATE = "2026-11-21";
+const html = (el: React.ReactElement) => renderToStaticMarkup(el);
+const noFilter = () => undefined;
+
+function trend(n: number, over: Partial<Trend> = {}): Trend {
+  return {
+    id: n.toString(16).padStart(16, "0"),
+    rank: n,
+    name: `トレンド${n}`,
+    tweetCount: n === 1 ? 152000 : null,
+    category: "other",
+    posts: [post(n)],
+    assessment: { category: "other", summary: null, relevanceScore: 0, reason: "なし", assessor: { provider: "rules", model: null }, assessedAt: "2026-11-20T22:00:00.000Z" },
+    ...over,
+  };
+}
+
+function report(trends: Trend[], over: Partial<DailyReport> = {}): DailyReport {
+  return DailyReportSchema.parse({
+    schemaVersion: 3,
+    date: DATE,
+    generatedAt: "2026-11-20T22:01:00.000Z",
+    status: "ok",
+    location: { woeid: 1, name: "Japan" },
+    trends,
+    interests: ["AIエージェント"],
+    minRelevanceScore: 60,
+    postsRemoved: false,
+    stats: { usage: emptyUsage() },
+    ...over,
+  });
+}
+
+const aiTrend = trend(1, {
+  name: "#AIエージェント",
+  category: "ai",
+  interestMatches: [{ theme: "AIエージェント", keyword: "エージェント" }],
+  assessment: { category: "ai", summary: "新しい AI エージェントの発表についての投稿が多い", relevanceScore: 85, reason: "関心テーマに近い", assessor: { provider: "bedrock", model: "m" }, assessedAt: "2026-11-20T22:00:00.000Z" },
+});
+
+async function seeded(r: DailyReport) {
   const { storage } = tmpStorage();
-  await storage.putText(STORAGE_KEYS.index, sampleIndex);
-  await storage.putText(STORAGE_KEYS.report(DATE), report);
+  await storage.putText(STORAGE_KEYS.index, JSON.stringify({ schemaVersion: 3, latestDate: r.date, lastSuccessAt: r.generatedAt, dates: [{ date: r.date, trendCount: r.trends.length, status: r.status, generatedAt: r.generatedAt }] }));
+  await storage.putText(STORAGE_KEYS.report(r.date), JSON.stringify(r));
   return storage;
 }
 
-const html = (el: React.ReactElement) => renderToStaticMarkup(el);
+const page = (view: Awaited<ReturnType<DigestReader["latest"]>>, marks = emptyMarks(), filter = emptyFilter(), isLatest = true) =>
+  html(<TrendsPage view={view} marks={marks} filter={filter} onFilter={noFilter} isLatest={isLatest} />);
 
-describe("web data loading and display", () => {
-  it("sample data matches the schema", () => {
-    expect(DailyReportSchema.safeParse(JSON.parse(sampleReport)).success).toBe(true);
+describe("web data loading", () => {
+  it("sample data matches the schema and is fictional", () => {
+    expect(DigestIndexSchema.safeParse(JSON.parse(sampleIndex)).success).toBe(true);
+    const r = DailyReportSchema.parse(JSON.parse(sampleReport));
+    expect(r.trends.length).toBeGreaterThan(0);
+    for (const t of r.trends) expect(t.name).toMatch(/架空/);
+    expect(LastRunSchema.safeParse(JSON.parse(readFileSync("sample-data/status/last-run.json", "utf8"))).success).toBe(true);
   });
 
-  it("shows a no-data message when nothing has been generated yet", async () => {
+  it("shows no-data, error (without internals) and corrupt-data states", async () => {
     const { storage } = tmpStorage();
-    const view = await new DigestReader(storage).latest();
-    expect(html(<ReportPage view={view} category={null} date={null} />)).toContain("まだデータがありません");
+    expect(page(await new DigestReader(storage).latest())).toContain("まだデータがありません");
     expect(html(<ArchivePage view={await new DigestReader(storage).archive()} />)).toContain("まだデータがありません");
-  });
-
-  it("shows an error message (without internals) when loading fails", async () => {
-    const reader = new DigestReader({
+    const failing = new DigestReader({
       getText: async () => {
         throw new Error("ECONNREFUSED secret-host.s3.ap-northeast-1.amazonaws.com");
       },
     });
-    const out = html(<ReportPage view={await reader.latest()} category={null} date={null} />);
+    const out = page(await failing.latest());
     expect(out).toContain("データを取得できませんでした");
     expect(out).not.toContain("secret-host");
-  });
-
-  it("treats corrupt data as an error, not as empty", async () => {
-    const { storage } = tmpStorage();
     await storage.putText(STORAGE_KEYS.index, "{ broken");
-    expect((await new DigestReader(storage).latest()).kind).toBe("error");
+    expect((await new DigestReader(storage).latest()).kind).toBe("no-data");
+    await storage.putText(STORAGE_KEYS.report(DATE), "{ broken");
+    expect((await new DigestReader(storage).byDate(DATE)).kind).toBe("not-found");
   });
 
-  it("renders read candidates with reasons, metadata-only notice, links and the new-article list", async () => {
-    const view = await new DigestReader(await seeded()).latest();
-    const out = html(<ReportPage view={view} category={null} date={null} />);
-    expect(out).toContain("この日の読む候補");
-    expect(out).toContain("タイトル等に基づいて");
-    expect(out).toContain("推薦理由（キーワード一致から作成）");
-    expect(out).toContain("必読度を表すものではありません");
-    expect(out).not.toMatch(/必読です|絶対に読むべき|記事要約/);
-    expect(out).toContain("この日の新着");
-    expect(out).toContain('target="_blank" rel="noopener noreferrer"');
-    expect(out).toContain("最終正常更新");
-    expect(out).toContain("一部の情報源から取得できませんでした");
-    expect(out).toContain("同じタイトルの記事が他の媒体にもあります");
-    expect(out).toContain('href="/?category=politics"');
-  });
-
-  it("does not label AI-ineligible articles as low quality", async () => {
-    const out = html(<ReportPage view={await new DigestReader(await seeded()).latest()} category={null} date={null} />);
-    expect(out).toContain("AI 導入で職務の変化に関する調査結果");
-    expect(out).not.toMatch(/低品質|対象外の記事|評価不能/);
-  });
-
-  it("escapes titles and reasons (no script injection) and never links non-http URLs", async () => {
-    const r = JSON.parse(sampleReport);
-    const a = r.articles.find((x: { id: string }) => x.id === r.recommendations[0].articleId);
-    a.title = '<img src=x onerror="alert(1)"><script>alert(1)</script>';
-    a.assessment.reason = "<b onmouseover=alert(1)>x</b>";
-    const out = html(<ReportPage view={await new DigestReader(await seeded(JSON.stringify(r))).latest()} category={null} date={null} />);
-    expect(out).not.toContain("<script>alert(1)</script>");
-    expect(out).not.toContain("<img src=x");
-    expect(out).not.toContain("<b onmouseover");
-    expect(out).toContain("&lt;script&gt;");
-    expect(safeHref("javascript:alert(1)")).toBeNull();
-    expect(safeHref("https://example.com/a")).toBe("https://example.com/a");
-  });
-
-  it("keeps the date in category links on a date page and links archive entries", async () => {
-    const storage = await seeded();
-    const out = html(<ReportPage view={await new DigestReader(storage).byDate(DATE)} category={null} date={DATE} />);
-    expect(out).toContain(`href="/?date=${DATE}&amp;category=ai"`);
-    expect(html(<ArchivePage view={await new DigestReader(storage).archive()} />)).toContain(`href="/?date=${DATE}"`);
-  });
-
-  it("filters by category and shows messages for empty candidates/lists", async () => {
-    const view = await new DigestReader(await seeded()).latest();
-    expect(html(<ReportPage view={view} category="finance" date={null} />)).toContain("表示できる");
-    const r = JSON.parse(sampleReport);
-    r.articles = [];
-    r.recommendations = [];
-    r.status = "ok";
-    const empty = html(<ReportPage view={await new DigestReader(await seeded(JSON.stringify(r))).latest()} category={null} date={null} />);
-    expect(empty).toContain("関心に合いそうな候補は見つかりませんでした");
-    expect(empty).toContain("この日の新着記事はありませんでした");
-  });
-
-  it("warns when the latest run failed and previous data is shown", async () => {
-    const storage = await seeded();
-    await storage.putText(STORAGE_KEYS.lastRun, JSON.stringify({ schemaVersion: 2, at: "2099-01-01T00:00:00.000Z", date: "2099-01-01", status: "failed", message: "all sources failed" }));
-    const out = html(<ReportPage view={await new DigestReader(storage).latest()} category={null} date={null} />);
-    expect(out).toContain("更新に失敗したため、前回の正常なデータを表示しています");
-  });
-
-  it("hides hidden articles and dims read ones; saved list comes from local marks", async () => {
-    const view = await new DigestReader(await seeded()).latest();
-    const r = JSON.parse(sampleReport);
-    const first = r.articles[0];
-    let marks = applyMark(emptyMarks(), { type: "hide", id: first.id });
-    expect(html(<ReportPage view={view} category={null} date={null} marks={marks} />)).not.toContain(first.title);
-    expect(html(<ReportPage view={view} category={null} date={null} marks={marks} showHidden />)).toContain(first.title);
-    marks = applyMark(marks, { type: "save", id: first.id, item: { title: first.title, url: first.url, sourceName: first.sourceName, date: DATE } });
-    expect(html(<SavedPage marks={marks} />)).toContain(first.title);
-    expect(html(<SavedPage marks={emptyMarks()} />)).toContain("保存した記事はありません");
-  });
-
-  it("parses localStorage marks defensively", () => {
-    expect(parseMarks("{broken")).toEqual(emptyMarks());
-    expect(parseMarks(JSON.stringify({ read: { "0123456789abcdef": "2026-01-01T00:00:00.000Z", bad: "x" }, saved: { "0123456789abcdef": { title: "t", url: "javascript:alert(1)", sourceName: "s", date: "d", savedAt: "x" } } }))).toEqual({
-      read: { "0123456789abcdef": "2026-01-01T00:00:00.000Z" },
-      hidden: {},
-      saved: {},
-    });
+  it("treats the old RSS-format index as no data", async () => {
+    const { storage } = tmpStorage();
+    await storage.putText(STORAGE_KEYS.index, JSON.stringify({ schemaVersion: 2, latestDate: DATE, lastSuccessAt: "2026-11-20T22:00:00.000Z", dates: [] }));
+    expect((await new DigestReader(storage).latest()).kind).toBe("no-data");
   });
 
   it("returns not-found for unknown or malformed dates", async () => {
-    const reader = new DigestReader(await seeded());
+    const reader = new DigestReader(await seeded(report([trend(1)])));
     expect((await reader.byDate("2026-01-01")).kind).toBe("not-found");
-    expect((await reader.byDate("..%2Findex")).kind).toBe("not-found");
+    expect((await reader.byDate("../index")).kind).toBe("not-found");
+    expect((await reader.byDate(DATE)).kind).toBe("ok");
   });
 });
 
-describe("RSS reader list", () => {
-  async function feedView() {
-    const storage = await seeded();
-    await storage.putText(STORAGE_KEYS.feed, sampleFeed);
-    return new DigestReader(storage).feed();
-  }
-  const noop = () => undefined;
-
-  it("sample feed matches the schema and contains only metadata", () => {
-    const feed = FeedSnapshotSchema.parse(JSON.parse(sampleFeed));
-    expect(feed.articles.length).toBeGreaterThan(5);
-    expect(sampleFeed).not.toMatch(/description|説明文/);
+describe("trends page", () => {
+  it("renders trends with rank, count, AI summary labelled as AI-made, relevance and a link to X search", async () => {
+    const out = page(await new DigestReader(await seeded(report([aiTrend, trend(2)]))).latest());
+    expect(out).toContain("今日の");
+    expect(out).toContain("#AIエージェント");
+    expect(out).toContain("15.2万件の投稿");
+    expect(out).toContain("AI によるまとめ（代表投稿から作成。不正確な場合があります）");
+    expect(out).toContain("新しい AI エージェントの発表についての投稿が多い");
+    expect(out).toContain("関連度 85");
+    expect(out).toContain("関心に合いそう（エージェント）");
+    expect(out).toContain('href="https://x.com/search?q=%23AI%E3%82%A8%E3%83%BC%E3%82%B8%E3%82%A7%E3%83%B3%E3%83%88&amp;src=trend_click"');
+    expect(out).toContain("代表投稿（1件）");
+    // 「必読」等の表現を使わない
+    expect(out).not.toMatch(/必読/);
   });
 
-  it("lists all articles newest first (not limited to recommendations), with sources, errors and attribution", async () => {
-    const view = await feedView();
-    expect(view.kind).toBe("ok");
-    const out = html(<ReaderPage view={view} marks={emptyMarks()} act={noop} filter={emptyFilter()} onFilter={noop} />);
-    const feed = FeedSnapshotSchema.parse(JSON.parse(sampleFeed));
-    expect(out).toContain("新着順の一覧");
-    expect(out).toContain(`${feed.articles.length}件`);
-    expect(out).toContain("今日の読む候補");
-    expect(out).toContain("取得できなかった情報源があります");
-    expect(out).toContain("出典");
-    // 絞り込みはカテゴリと表示切り替えのボタンだけ（検索欄・選択肢・媒体の絞り込みなし）
-    expect(out).toContain(`aria-pressed="true"`);
-    expect(out).toContain(">クラウド</button>");
-    expect(out).not.toContain(`type="search"`);
-    expect(out).not.toContain("<select");
-    expect(out).not.toContain("全媒体</button>");
-    expect(out).not.toContain("媒体で絞り込み");
-    expect(out).toContain("関心テーマに一致");
-    expect(out).toContain("前回以降の新着");
-    // 初回の閲覧（前回なし）では新着ボタンは使えない
-    // 冒頭の説明文は出さない
-    expect(out).not.toContain("次回から、前回の閲覧以降の新着だけを表示できます");
-    expect(out).not.toContain("すべての媒体の新着から");
-    // 日付の見出しと、まとめて既読
-    expect(out).toContain(`class="day-heading"`);
-    expect(out).toMatch(/表示中の未読 \d+件をすべて既読にする/);
-    // X はテーマごとの検索リンクだけ（データは取得しない）
-    expect(out).toContain("X で話題を見る");
-    expect(out).toContain("https://x.com/search?q=");
-    expect(out).toContain("f=top");
-    expect(out).toContain(`https://x.com/search?q=${encodeURIComponent("クラウド")}&amp;f=top`);
-    // AI 対象外の情報源の記事も一覧に並ぶ
-    const noAi = feed.articles.find((a) => !a.aiEligible)!;
-    expect(out).toContain(noAi.title.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"));
-    expect(out).not.toContain("<script>");
+  it("does not show AI wording for rule-based trends", async () => {
+    const out = page(await new DigestReader(await seeded(report([trend(2)]))).latest());
+    expect(out).not.toContain("AI によるまとめ");
+    expect(out).not.toContain('class="score"');
   });
 
-  it("filters by category, new-since-last-visit, interest match, unread and hidden", () => {
-    const feed = FeedSnapshotSchema.parse(JSON.parse(sampleFeed));
-    const all = feed.articles;
-    const m = emptyMarks();
-    expect(filterArticles(all, { ...emptyFilter(), category: "politics" }, m).every((a) => a.category === "politics")).toBe(true);
-    // 前回の閲覧より後に取得した記事だけ。前回なし（初回）は 0 件
-    const times = [...new Set(all.map((a) => a.fetchedAt))].sort();
-    const since = times[0]!;
-    const newer = filterArticles(all, { ...emptyFilter(), newOnly: true }, m, since);
-    expect(newer.every((a) => a.fetchedAt > since)).toBe(true);
-    expect(filterArticles(all, { ...emptyFilter(), newOnly: true }, m, null)).toHaveLength(0);
-    expect(isNewSince(all[0]!, null)).toBe(false);
-    const withInterest = [{ ...all[0]!, interestMatches: [{ theme: "t", keyword: "k" }] }, all[1]!];
-    expect(filterArticles(withInterest, { ...emptyFilter(), interestOnly: true }, m).map((a) => a.id)).toEqual([all[0]!.id]);
-    // まとめて既読
-    const bulk = applyMark(m, { type: "readMany", ids: [all[0]!.id, all[1]!.id] });
-    expect(Object.keys(bulk.read).sort()).toEqual([all[0]!.id, all[1]!.id].sort());
-    const read = applyMark(m, { type: "read", id: all[0]!.id });
-    expect(filterArticles(all, { ...emptyFilter(), unreadOnly: true }, read)).toHaveLength(all.length - 1);
-    const hidden = applyMark(m, { type: "hide", id: all[0]!.id });
-    expect(filterArticles(all, emptyFilter(), hidden)).toHaveLength(all.length - 1);
-    expect(filterArticles(all, { ...emptyFilter(), showHidden: true }, hidden)).toHaveLength(all.length);
+  it("meets X display requirements for posts: avatar, name, @username linked to profile, unaltered text, linked timestamp, X logo", () => {
+    const out = html(<PostItem p={post(1, { text: "本文 <b>太字</b> #タグ と ＃全角 https://t.co/x" })} />);
+    expect(out).toContain('href="https://x.com/user_1"');
+    expect(out).toContain("ユーザー1");
+    expect(out).toContain("@user_1");
+    expect(out).toContain('src="https://pbs.twimg.com/profile_images/1/a_normal.jpg"');
+    expect(out).toMatch(/referrerpolicy="no-referrer"/i);
+    expect(out).toContain('href="https://x.com/user_1/status/1000001"');
+    expect(out).toContain("2026-11-21 06:00");
+    expect(out).toContain('aria-label="X"');
+    // 本文は HTML として解釈せず、そのまま表示する（タグはエスケープ）
+    expect(out).toContain("本文 &lt;b&gt;太字&lt;/b&gt; ");
+    expect(out).not.toContain("<b>");
+    // ハッシュタグは X の検索にリンクする
+    expect(out).toContain('href="https://x.com/search?q=%23%E3%82%BF%E3%82%B0&amp;src=trend_click"');
+    expect(out).toContain('href="https://x.com/search?q=%23%E5%85%A8%E8%A7%92&amp;src=trend_click"');
   });
 
-  it("round-trips filters through the URL and rejects invalid values", () => {
-    const f = { ...emptyFilter(), category: "politics" as const, newOnly: true, interestOnly: true, unreadOnly: true };
-    expect(filterFromQuery(new URL("https://x" + filterToQuery(f)).searchParams)).toEqual(f);
-    // 旧 URL の媒体指定は無視する
-    expect(filterFromQuery(new URLSearchParams("source=bbc-japanese&category=evil"))).toEqual(emptyFilter());
+  it("renders a fallback avatar and no image when the image URL is missing", () => {
+    const out = html(<PostItem p={post(2, { author: { id: "1", name: "名前", username: "n", profileImageUrl: null } })} />);
+    expect(out).not.toContain("<img");
+    expect(out).toContain("post-avatar-fallback");
   });
 
-  it("tracks the previous visit (30-minute reopenings count as the same visit) and parses it defensively", () => {
-    const t0 = new Date("2026-11-23T00:00:00.000Z");
-    const v1 = nextVisit(null, t0);
-    expect(v1).toEqual({ last: t0.toISOString(), prev: null });
-    const soon = new Date(t0.getTime() + SAME_VISIT_MS - 1000);
-    expect(nextVisit(v1, soon)).toEqual({ last: soon.toISOString(), prev: null });
-    const later = new Date(t0.getTime() + 5 * 3600_000);
-    expect(nextVisit(v1, later)).toEqual({ last: later.toISOString(), prev: t0.toISOString() });
-    expect(parseVisit("{broken")).toBeNull();
-    expect(parseVisit(JSON.stringify({ last: "<script>", prev: 1 }))).toBeNull();
-    expect(parseVisit(JSON.stringify({ last: t0.toISOString(), prev: "x" }))).toEqual({ last: t0.toISOString(), prev: null });
+  it("keeps the post text exactly (no trimming or rewriting)", () => {
+    expect(html(<PostText text={"  行1\n行2  "} />)).toContain("  行1\n行2  ");
   });
 
-  it("labels day headings in JST", () => {
-    expect(dayHeading("2026-11-23", "2026-11-23")).toBe("今日 11月23日（月）");
-    expect(dayHeading("2026-11-22", "2026-11-23")).toBe("昨日 11月22日（日）");
-    expect(dayHeading("2026-11-20", "2026-11-23")).toBe("11月20日（金）");
+  it("shows partial/postsRemoved notices and a date heading on older days", async () => {
+    const r = report([trend(1, { posts: [], postsError: "代表投稿を取得できませんでした" })], { status: "partial", postsRemoved: true });
+    const out = page(await new DigestReader(await seeded(r)).byDate(DATE), emptyMarks(), emptyFilter(), false);
+    expect(out).toContain(`${DATE} の`);
+    expect(out).toContain("一部のトレンドで代表投稿を取得できませんでした");
+    expect(out).toContain("最新の日だけ表示");
+    expect(out).toContain("代表投稿を取得できませんでした");
+    expect(out).not.toContain("代表投稿（");
   });
 
-  it("shows NEW badges and the new-article count after a previous visit", async () => {
-    const view = await feedView();
-    const feed = FeedSnapshotSchema.parse(JSON.parse(sampleFeed));
-    // サンプルの取得日時より 1 時間前に前回閲覧した想定
-    const since = new Date(Date.parse(feed.articles[0]!.fetchedAt) - 3600_000).toISOString();
-    const n = feed.articles.filter((a) => a.fetchedAt > since).length;
-    expect(n).toBeGreaterThan(0);
-    const out = html(<ReaderPage view={view} marks={emptyMarks()} act={noop} filter={emptyFilter()} onFilter={noop} since={since} />);
-    expect(out).toContain(`前回以降の新着（${n}）`);
-    expect(out).toContain(`class="badge-new"`);
+  it("hides hidden trends, dims read ones, and filters by category, interest and unread", async () => {
+    const view = await new DigestReader(await seeded(report([aiTrend, trend(2), trend(3)]))).latest();
+    let marks = applyMark(emptyMarks(), { type: "hide", id: trend(2).id });
+    marks = applyMark(marks, { type: "read", id: trend(3).id });
+    const out = page(view, marks);
+    expect(out).not.toContain("トレンド2");
+    expect(out).toContain("card card-read");
+    if (view.kind !== "ok") throw new Error("expected ok");
+    const ts = view.report.trends;
+    expect(filterTrends(ts, { ...emptyFilter(), category: "ai" }, marks, 60).map((t) => t.rank)).toEqual([1]);
+    expect(filterTrends(ts, { ...emptyFilter(), interestOnly: true }, marks, 60).map((t) => t.rank)).toEqual([1]);
+    expect(filterTrends(ts, { ...emptyFilter(), unreadOnly: true }, marks, 60).map((t) => t.rank)).toEqual([1]);
+    expect(filterTrends(ts, { ...emptyFilter(), showHidden: true }, marks, 60).map((t) => t.rank)).toEqual([1, 2, 3]);
+    expect(page(view, marks, { ...emptyFilter(), category: "finance" })).toContain("条件に合うトレンドはありません");
   });
 
-  it("shows source status (last success, error, AI target) and manual links", async () => {
-    const out = html(<SourcesPage view={await feedView()} />);
-    expect(out).toContain("情報源の状態");
-    expect(out).toContain("最終正常取得");
-    expect(out).toContain("local feed file not readable");
-    expect(out).toContain("対象外");
-    expect(out).toContain("手動リンク（自動取得していない媒体）");
-    expect(out).not.toContain("Users");
-    expect(out).not.toContain("Projects");
+  it("interest: keyword match, or AI relevance at or above the threshold (rule scores alone do not count)", () => {
+    const ai = (score: number) => trend(5, { assessment: { ...aiTrend.assessment!, relevanceScore: score } });
+    expect(isInterest(ai(60), 60)).toBe(true);
+    expect(isInterest(ai(59), 60)).toBe(false);
+    expect(isInterest(trend(6, { assessment: { ...trend(6).assessment!, relevanceScore: 90 } }), 60)).toBe(false);
   });
 
-  it("shows no-data when the feed has not been generated", async () => {
-    const { storage } = tmpStorage();
-    const out = html(<ReaderPage view={await new DigestReader(storage).feed()} marks={emptyMarks()} act={noop} filter={emptyFilter()} onFilter={noop} />);
-    expect(out).toContain("まだデータがありません");
+  it("round-trips filters through the URL (keeping the date) and rejects invalid values", () => {
+    const f = { category: "ai" as const, interestOnly: true, unreadOnly: true, showHidden: false };
+    expect(filterToQuery(f)).toBe("/?category=ai&interest=1&unread=1");
+    expect(filterToQuery(f, DATE)).toBe(`/?date=${DATE}&category=ai&interest=1&unread=1`);
+    expect(filterFromQuery(new URLSearchParams("category=ai&interest=1&unread=1"))).toEqual(f);
+    expect(filterFromQuery(new URLSearchParams("category=evil&interest=yes"))).toEqual(emptyFilter());
+    expect(filterToQuery(emptyFilter())).toBe("/");
+  });
+
+  it("warns when the latest run failed and previous data is shown", async () => {
+    const storage = await seeded(report([trend(1)]));
+    await storage.putText(STORAGE_KEYS.lastRun, JSON.stringify({ schemaVersion: 3, at: "2026-11-21T22:00:00.000Z", date: "2026-11-22", status: "failed", message: "HTTP 429" }));
+    expect(page(await new DigestReader(storage).latest())).toContain("の更新に失敗したため、前回の正常なデータを表示しています");
+  });
+});
+
+describe("other pages", () => {
+  it("archive lists dates with trend counts", async () => {
+    const out = html(<ArchivePage view={await new DigestReader(await seeded(report([trend(1)], { status: "partial" }))).archive()} />);
+    expect(out).toContain(`href="/?date=${DATE}"`);
+    expect(out).toContain("トレンド 1件");
+    expect(out).toContain("一部の代表投稿を取得できず");
+  });
+
+  it("status page shows the last run, usage and estimated X API cost", async () => {
+    const storage = await seeded(report([trend(1)]));
+    const usage = { ...emptyUsage(), xRequests: 6, xTrendRequests: 1, xPostReads: 50, xUserReads: 40, xEstimatedUsd: 0.66, aiCalls: 1, aiTrends: 5, inputTokens: 1234, outputTokens: 321 };
+    await storage.putText(STORAGE_KEYS.lastRun, JSON.stringify({ schemaVersion: 3, at: "2026-11-20T22:02:00.000Z", date: DATE, status: "ok", usage }));
+    const out = html(<StatusPage view={await new DigestReader(storage).latest()} />);
+    expect(out).toContain("成功");
+    expect(out).toContain("50件");
+    expect(out).toContain("$0.660");
+    expect(out).toContain("入力 1,234・出力 321");
+    expect(out).toContain("WOEID 1");
+  });
+
+  it("saved list comes from local marks; marks are parsed defensively", () => {
+    const marks = applyMark(emptyMarks(), { type: "save", id: aiTrend.id, item: { title: "#AIエージェント", url: "https://x.com/search?q=a", sourceName: "X のトレンド", date: DATE } });
+    const out = html(<SavedPage marks={marks} />);
+    expect(out).toContain("#AIエージェント");
+    expect(out).toContain(`href="/?date=${DATE}"`);
+    expect(html(<SavedPage marks={emptyMarks()} />)).toContain("保存したトレンドはありません");
+    expect(parseMarks("{broken")).toEqual(emptyMarks());
+    expect(parseMarks(JSON.stringify({ read: { "not-an-id": "x" }, saved: { [aiTrend.id]: { title: "t", url: "javascript:alert(1)", sourceName: "s", date: DATE, savedAt: "2026-11-21T00:00:00.000Z" } } }))).toEqual(emptyMarks());
+    expect(safeHref("javascript:alert(1)")).toBeNull();
+    expect(safeHref("https://x.com/a")).toBe("https://x.com/a");
   });
 });

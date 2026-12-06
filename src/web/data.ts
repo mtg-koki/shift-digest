@@ -1,17 +1,7 @@
 import type { z } from "zod";
-import {
-  DailyReportSchema,
-  DigestIndexSchema,
-  FeedSnapshotSchema,
-  LastRunSchema,
-  STORAGE_KEYS,
-  type DailyReport,
-  type DigestIndex,
-  type FeedSnapshot,
-  type LastRun,
-} from "../shared/schema";
-import type { ReadableStore } from "../shared/storage/types";
 import { isValidDateString } from "../shared/date";
+import { DailyReportSchema, DigestIndexSchema, LastRunSchema, STORAGE_KEYS, type DailyReport, type DigestIndex, type LastRun } from "../shared/schema";
+import type { ReadableStore } from "../shared/storage/types";
 
 export interface RunStatus {
   lastSuccessAt: string | null;
@@ -28,12 +18,6 @@ export type ReportView =
 
 export type ArchiveView =
   | { kind: "ok"; index: DigestIndex; status: RunStatus }
-  | { kind: "no-data"; status: RunStatus }
-  | { kind: "error"; message: string };
-
-/** 自分用 RSS リーダーの一覧。読む候補（最新の日次データ）は任意で、読めなくても一覧は表示する */
-export type FeedView =
-  | { kind: "ok"; feed: FeedSnapshot; latest: DailyReport | null; status: RunStatus }
   | { kind: "no-data"; status: RunStatus }
   | { kind: "error"; message: string };
 
@@ -55,8 +39,7 @@ async function readJson<T>(storage: ReadableStore, key: string, schema: z.ZodTyp
 
 function toStatus(index: DigestIndex | null, lastRun: LastRun | null): RunStatus {
   const lastSuccessAt = index?.lastSuccessAt ?? null;
-  const latestRunFailed =
-    lastRun?.status === "failed" && (lastSuccessAt === null || lastRun.at > lastSuccessAt);
+  const latestRunFailed = lastRun?.status === "failed" && (lastSuccessAt === null || lastRun.at > lastSuccessAt);
   return { lastSuccessAt, lastRun, latestRunFailed };
 }
 
@@ -81,7 +64,11 @@ export class DigestReader {
 
   private async status(): Promise<{ index: DigestIndex | null; status: RunStatus }> {
     const [index, lastRun] = await Promise.all([
-      this.cached(STORAGE_KEYS.index, DigestIndexSchema),
+      // 旧形式（RSS 版）の index は読めないため「データなし」として扱う
+      this.cached(STORAGE_KEYS.index, DigestIndexSchema).catch((e) => {
+        if (e instanceof DataError) return null;
+        throw e;
+      }),
       // last-run が壊れていても本体は表示する
       this.cached(STORAGE_KEYS.lastRun, LastRunSchema).catch(() => null),
     ]);
@@ -100,23 +87,15 @@ export class DigestReader {
     }
   }
 
-  async feed(): Promise<FeedView> {
-    try {
-      const { index, status } = await this.status();
-      const feed = await this.cached(STORAGE_KEYS.feed, FeedSnapshotSchema);
-      if (!feed) return { kind: "no-data", status };
-      const latest = index ? await this.cached(STORAGE_KEYS.report(index.latestDate), DailyReportSchema).catch(() => null) : null;
-      return { kind: "ok", feed, latest, status };
-    } catch (e) {
-      return errorView(e);
-    }
-  }
-
   async byDate(date: string): Promise<ReportView> {
     try {
       const { status } = await this.status();
       if (!isValidDateString(date)) return { kind: "not-found", date, status };
-      const report = await this.cached(STORAGE_KEYS.report(date), DailyReportSchema);
+      const report = await this.cached(STORAGE_KEYS.report(date), DailyReportSchema).catch((e) => {
+        // 旧形式（RSS 版）の日次データは表示しない
+        if (e instanceof DataError) return null;
+        throw e;
+      });
       if (!report) return { kind: "not-found", date, status };
       return { kind: "ok", report, status };
     } catch (e) {

@@ -1,14 +1,13 @@
 {
-  "schemaVersion": 2,
-  "latestDate": "2026-11-22",
-  "lastSuccessAt": "2026-11-22T10:47:10.391Z",
+  "schemaVersion": 3,
+  "latestDate": "2026-12-06",
+  "lastSuccessAt": "2026-12-06T13:23:01.130Z",
   "dates": [
     {
-      "date": "2026-11-22",
-      "articleCount": 13,
-      "recommendationCount": 4,
-      "status": "partial",
-      "generatedAt": "2026-11-22T10:47:10.391Z"
+      "date": "2026-12-06",
+      "trendCount": 5,
+      "status": "ok",
+      "generatedAt": "2026-12-06T13:23:01.130Z"
     }
   ]
 }

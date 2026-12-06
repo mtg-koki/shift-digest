@@ -2,15 +2,13 @@
 
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { DigestReader, type ArchiveView, type FeedView, type ReportView } from "../data";
+import { DigestReader, type ArchiveView, type ReportView } from "../data";
 import { filterFromQuery, filterToQuery, type ReaderFilter } from "../filter";
 import { HttpStore } from "../http-store";
 import { applyMark, emptyMarks, loadMarks, MARKS_KEY, storeMarks, type MarkAction, type Marks } from "../marks";
-import { recordVisit } from "../visit";
-import { ReaderPage, SourcesPage } from "./reader";
-import { ArchivePage, ReportPage, SavedPage, parseCategory } from "./views";
+import { ArchivePage, SavedPage, StatusPage, TrendsPage } from "./views";
 
-type Loaded = { kind: "report"; view: ReportView } | { kind: "archive"; view: ArchiveView } | { kind: "feed"; view: FeedView };
+type Loaded = { kind: "report"; view: ReportView } | { kind: "archive"; view: ArchiveView };
 
 export function Loading() {
   return (
@@ -20,7 +18,7 @@ export function Loading() {
   );
 }
 
-const TITLES: Record<string, string> = { archive: "日別 | Shift Digest", saved: "保存 | Shift Digest", sources: "情報源 | Shift Digest", feed: "Shift Digest" };
+const TITLES: Record<string, string> = { archive: "日別 | Shift Digest", saved: "保存 | Shift Digest", status: "取得状態 | Shift Digest", latest: "Shift Digest" };
 
 /**
  * 静的エクスポートした index.html 上で動く画面本体。
@@ -30,20 +28,15 @@ export function DigestApp() {
   const sp = useSearchParams();
   const view = sp.get("view");
   const date = sp.get("date");
-  const category = parseCategory(sp.get("category") ?? undefined);
   const reader = useMemo(() => new DigestReader(new HttpStore()), []);
   const [loaded, setLoaded] = useState<{ key: string; data: Loaded } | null>(null);
   const [marks, setMarks] = useState<Marks>(emptyMarks);
-  const [showHidden, setShowHidden] = useState(false);
   const [storageOk, setStorageOk] = useState(true);
-  // 前回の閲覧日時（「前回以降の新着」の基準）。ページを開いたときに 1 回だけ記録する
-  const [since, setSince] = useState<string | null>(null);
   const [filter, setFilter] = useState<ReaderFilter>(() => filterFromQuery(new URLSearchParams(sp.toString())));
-  const key = view === "archive" || view === "saved" || view === "sources" ? view : date ? `date:${date}` : "feed";
+  const key = view === "archive" || view === "saved" || view === "status" ? view : date ? `date:${date}` : "latest";
 
   useEffect(() => {
     setMarks(loadMarks());
-    setSince(recordVisit());
     // 他のタブでの変更を反映
     const onStorage = (e: StorageEvent) => {
       if (e.key === MARKS_KEY) setMarks(loadMarks());
@@ -54,7 +47,7 @@ export function DigestApp() {
 
   // ナビゲーションで一覧に戻ったときは URL の条件を反映する
   useEffect(() => {
-    if (key === "feed") setFilter(filterFromQuery(new URLSearchParams(sp.toString())));
+    setFilter(filterFromQuery(new URLSearchParams(sp.toString())));
   }, [key, sp]);
 
   const act = useCallback((a: MarkAction) => {
@@ -65,18 +58,21 @@ export function DigestApp() {
     });
   }, []);
 
-  const onFilter = useCallback((f: ReaderFilter) => {
-    setFilter(f);
-    // 絞り込み条件を URL に残す（再読み込み・ブックマーク用）。履歴は増やさない
-    window.history.replaceState(null, "", filterToQuery(f));
-  }, []);
+  const onFilter = useCallback(
+    (f: ReaderFilter) => {
+      setFilter(f);
+      // 絞り込み条件を URL に残す（再読み込み・ブックマーク用）。履歴は増やさない
+      window.history.replaceState(null, "", filterToQuery(f, date));
+    },
+    [date],
+  );
 
   useEffect(() => {
     if (key === "saved") return;
     let cancelled = false;
     const load = async (): Promise<Loaded> => {
       if (key === "archive") return { kind: "archive", view: await reader.archive() };
-      if (key === "feed" || key === "sources") return { kind: "feed", view: await reader.feed() };
+      if (key === "latest" || key === "status") return { kind: "report", view: await reader.latest() };
       return { kind: "report", view: await reader.byDate(date!) };
     };
     load().then((data) => {
@@ -102,22 +98,11 @@ export function DigestApp() {
   if (!loaded || loaded.key !== key) return <Loading />;
   const d = loaded.data;
   if (d.kind === "archive") return <ArchivePage view={d.view} />;
-  if (d.kind === "feed")
-    return key === "sources" ? (
-      <SourcesPage view={d.view} />
-    ) : (
-      <>
-        {warn}
-        <ReaderPage view={d.view} marks={marks} act={act} filter={filter} onFilter={onFilter} since={since} />
-      </>
-    );
+  if (key === "status") return <StatusPage view={d.view} />;
   return (
     <>
       {warn}
-      <label className="toggle">
-        <input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} /> 非表示にした記事も表示
-      </label>
-      <ReportPage view={d.view} category={category} date={date} marks={marks} act={act} showHidden={showHidden} />
+      <TrendsPage view={d.view} marks={marks} act={act} filter={filter} onFilter={onFilter} isLatest={key === "latest"} />
     </>
   );
 }

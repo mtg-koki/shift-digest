@@ -12,14 +12,6 @@ export function toIsoUtc(d: Date): string {
   return d.toISOString();
 }
 
-/** フィードの日時文字列を解釈する。解釈できなければ null（推定補完しない）。 */
-export function parseFeedDate(value: unknown): string | null {
-  if (typeof value !== "string" || value.trim() === "") return null;
-  const t = Date.parse(value.trim());
-  if (Number.isNaN(t)) return null;
-  return new Date(t).toISOString();
-}
-
 /** 表示用: 2026-11-22 07:00（JST） */
 export function formatJst(iso: string): string {
   const d = new Date(Date.parse(iso) + JST_OFFSET_MS);

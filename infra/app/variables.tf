@@ -114,7 +114,20 @@ variable "lambda_async_retries" {
 variable "schedule_expression" {
   description = "EventBridge Scheduler の式。タイムゾーンは schedule_timezone で解釈される"
   type        = string
-  default     = "cron(0 7,12,18 * * ? *)"
+  default     = "cron(0 7 * * ? *)"
+}
+
+variable "x_bearer_token_parameter" {
+  description = <<-EOT
+    X API の Bearer Token を入れる SSM パラメーター（SecureString、AWS 管理キー aws/ssm）の名前。空なら /<name_prefix>/x-bearer-token。
+    パラメーターと値は Terraform では作らず、ユーザーが CLI で作る（値を Git・state に残さない。README 参照）
+  EOT
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.x_bearer_token_parameter == "" || can(regex("^/[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$", var.x_bearer_token_parameter))
+    error_message = "x_bearer_token_parameter must be an absolute SSM parameter name."
+  }
 }
 
 variable "schedule_timezone" {
@@ -135,21 +148,22 @@ variable "schedule_enabled" {
 }
 
 variable "batch_settings" {
-  description = "バッチの環境変数（件数・期間・上限）。キーと意味は .env.example 参照"
+  description = "バッチの環境変数（トレンド数・上限など）。キーと意味は .env.example 参照"
   type        = map(string)
   default = {
-    MAX_AI_ARTICLES_PER_DAY        = "30"
-    MAX_AI_ARTICLES_PER_SOURCE     = "10"
-    AI_BATCH_SIZE                  = "10"
-    AI_MAX_OUTPUT_TOKENS           = "2000"
-    AI_MAX_RETRIES                 = "2"
-    AI_TIMEOUT_MS                  = "60000"
-    MAX_RECOMMENDATIONS            = "5"
-    MAX_RECOMMENDATIONS_PER_SOURCE = "2"
-    MIN_RELEVANCE_SCORE            = "60"
-    LOOKBACK_HOURS                 = "48"
-    MAX_ITEMS_PER_SOURCE           = "30"
-    FEED_TIMEOUT_MS                = "15000"
+    # 日本（WOEID）。取得結果の国コードが X_EXPECTED_COUNTRY_CODE と違えば失敗にする（設定誤りの検出）
+    X_WOEID                  = "23424856"
+    X_EXPECTED_COUNTRY_CODE  = "JP"
+    X_MAX_TRENDS             = "5"
+    X_POSTS_PER_TREND        = "10"
+    X_MAX_POST_READS_PER_DAY = "100"
+    X_TIMEOUT_MS             = "15000"
+    MAX_AI_TRENDS_PER_DAY    = "30"
+    AI_BATCH_SIZE            = "5"
+    AI_MAX_OUTPUT_TOKENS     = "3000"
+    AI_MAX_RETRIES           = "2"
+    AI_TIMEOUT_MS            = "60000"
+    MIN_RELEVANCE_SCORE      = "60"
   }
 }
 
