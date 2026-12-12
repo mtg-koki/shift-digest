@@ -79,11 +79,11 @@ export const BatchEnvSchema = z.object({
   /** 取得結果の地域の国コードがこれと違えば失敗にする（WOEID の設定誤りの検出。空なら検査しない） */
   X_EXPECTED_COUNTRY_CODE: z.string().regex(/^[A-Z]{2}$/).optional(),
   /** 取得するトレンド数（X API の上限 50） */
-  X_MAX_TRENDS: int(5, 1, 50),
+  X_MAX_TRENDS: int(10, 1, 50),
   /** トレンドごとの代表投稿数（X API の recent search は 10〜100） */
   X_POSTS_PER_TREND: int(10, 10, 100),
   /** 1 日に読む投稿数の上限（再実行を含む。費用の上限。超えそうなら代表投稿の取得をやめる） */
-  X_MAX_POST_READS_PER_DAY: int(100, 0, 10000),
+  X_MAX_POST_READS_PER_DAY: int(200, 0, 10000),
   X_TIMEOUT_MS: int(15000, 1000, 60000),
   X_MAX_BYTES: int(2_000_000, 10_000, 10_000_000),
   /** ローカル実行用の Bearer Token（.env に書く。Lambda では使わない） */
