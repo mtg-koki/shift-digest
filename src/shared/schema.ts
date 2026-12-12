@@ -80,6 +80,24 @@ export const PostSchema = z.object({
 });
 export type Post = z.infer<typeof PostSchema>;
 
+/**
+ * 過去の日との関係（バッチが日次データを作るときに、過去の日のトレンド名と AI のまとめから計算する）。
+ * 同じトレンドかどうかは名前を正規化して比べる（NFKC・小文字・先頭の # と空白を除く）。
+ */
+export const TrendHistorySchema = z.object({
+  /** この日を含めて何日連続で上位に入ったか（1 = 前日には入っていない） */
+  streakDays: z.number().int().min(1).max(400),
+  /** この日より前に上位に入った直近の日（遡る範囲内。なければ null） */
+  previousDate: JstDateSchema.nullable(),
+  /** 遡る範囲（この日を含む）で上位に入った日数 */
+  appearances: z.number().int().min(1).max(400),
+  /** この日より前に上位に入った日（新しい順。投稿本文・投稿者は含めない） */
+  timeline: z
+    .array(z.object({ date: JstDateSchema, rank: z.number().int().min(1).max(100), name: z.string().min(1).max(300), summary: z.string().min(1).max(200).nullable() }))
+    .max(10),
+});
+export type TrendHistory = z.infer<typeof TrendHistorySchema>;
+
 export const TrendSchema = z.object({
   id: TrendIdSchema,
   /** X のトレンド順位（1 始まり） */
@@ -95,6 +113,9 @@ export const TrendSchema = z.object({
   /** トレンド名に含まれる関心テーマのキーワード（キーワード一致。テーマごとに 1 語） */
   interestMatches: z.array(z.object({ theme: z.string().max(80), keyword: z.string().max(80) })).max(20).optional(),
   assessment: AssessmentSchema.optional(),
+  /** 同じ出来事の話題と AI が判断したトレンドのまとまり。値はまとまりの中で最も順位が高いトレンドの ID（単独なら持たない） */
+  groupId: TrendIdSchema.optional(),
+  history: TrendHistorySchema.optional(),
   /** 代表投稿。最新の日だけ持つ */
   posts: z.array(PostSchema).max(100),
   /** 代表投稿の取得に失敗した場合の理由 */
@@ -142,6 +163,8 @@ export const DailyReportSchema = z.object({
   minRelevanceScore: z.number().int().min(0).max(100),
   /** 投稿本文を消した（過去の日のデータ）か */
   postsRemoved: z.boolean(),
+  /** 経緯（history）の計算に使った過去の日数（遡る範囲内で日次データがあった日の数）。0 なら「初登場」とは言えない */
+  historyDays: z.number().int().nonnegative().optional(),
   stats: z.object({ usage: UsageSchema }),
 });
 export type DailyReport = z.infer<typeof DailyReportSchema>;
@@ -185,6 +208,8 @@ export const StateSchema = z.object({
   schemaVersion: z.literal(3),
   /** トレンド ID → 評価 */
   assessments: z.record(z.string(), CachedAssessmentSchema),
+  /** 日付 → 同じ話題のまとまり（前提が同じなら再び AI に送らない） */
+  groupings: z.record(z.string(), z.object({ key: z.string(), groups: z.array(z.array(TrendIdSchema)) })).optional(),
   usageByDate: z.record(z.string(), UsageSchema),
 });
 export type State = z.infer<typeof StateSchema>;

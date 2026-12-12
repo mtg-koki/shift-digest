@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { parseGroups } from "../src/batch/assess";
 import { runDaily, trendId, type RunDeps } from "../src/batch/run";
 import { DailyReportSchema, DigestIndexSchema, LastRunSchema, StateSchema, STORAGE_KEYS } from "../src/shared/schema";
 import type { Storage } from "../src/shared/storage";
@@ -45,8 +46,12 @@ describe("runDaily (X trends)", () => {
     expect(Object.keys(ai.calls[0]![0]!).sort()).toEqual(["name", "posts", "trendId", "tweetCount"]);
     expect(JSON.stringify(ai.calls)).not.toMatch(/user_1|1000001|https:/);
 
-    // 使用量と推定費用（トレンド 1 回 $0.01 + 投稿 3 件 × $0.005 + ユーザー 3 件 × $0.01）
-    expect(report.stats.usage).toMatchObject({ xRequests: 3, xTrendRequests: 1, xPostReads: 3, xUserReads: 3, xEstimatedUsd: 0.055, aiCalls: 1, aiTrends: 2 });
+    // グループ分けにもトレンド ID・名前・投稿本文だけを渡す
+    expect(Object.keys(ai.groupCalls[0]![0]!).sort()).toEqual(["name", "posts", "trendId"]);
+    expect(JSON.stringify(ai.groupCalls)).not.toMatch(/user_1|1000001|https:/);
+
+    // 使用量と推定費用（トレンド 1 回 $0.01 + 投稿 3 件 × $0.005 + ユーザー 3 件 × $0.01）。AI はまとめ 1 回 + グループ分け 1 回
+    expect(report.stats.usage).toMatchObject({ xRequests: 3, xTrendRequests: 1, xPostReads: 3, xUserReads: 3, xEstimatedUsd: 0.055, aiCalls: 2, aiTrends: 4 });
     expect((await read(storage, STORAGE_KEYS.index, DigestIndexSchema))!).toMatchObject({ latestDate: DATE, dates: [{ date: DATE, trendCount: 2 }] });
     expect((await read(storage, STORAGE_KEYS.lastRun, LastRunSchema))!).toMatchObject({ status: "ok", usage: { xPostReads: 3 } });
   });
@@ -180,6 +185,74 @@ describe("runDaily (X trends)", () => {
     expect((await read(storage, STORAGE_KEYS.index, DigestIndexSchema))!.dates.map((d) => d.date)).toEqual(["2026-11-22", DATE]);
   });
 
+  it("records history across days: streaks, returns after a gap, first appearances and earlier AI summaries", async () => {
+    const { storage } = tmpStorage();
+    const day = (d: number) => new Date(Date.parse("2026-11-20T22:00:00.000Z") + d * 86400_000);
+    const run = (d: number, ...names: string[]) =>
+      runDaily(deps(storage, new FakeX(trends(...names), Object.fromEntries(names.map((n, i) => [n, [post(d * 10 + i)]]))), { now: () => day(d) }));
+    await run(0, "#連続", "久しぶり");
+    await run(1, "連続");
+    await run(2, "＃連続", "新顔");
+    await run(5, "連続", "久しぶり", "新顔2");
+    const r = (await read(storage, STORAGE_KEYS.report("2026-11-26"), DailyReportSchema))!;
+    expect(r.historyDays).toBe(3);
+    const h = Object.fromEntries(r.trends.map((t) => [t.name, t.history!]));
+    // 名前の # や全角・半角の違いは同じトレンドとして扱う。日が空いたら連続は切れる
+    expect(h["連続"]).toMatchObject({ streakDays: 1, previousDate: "2026-11-23", appearances: 4 });
+    expect(h["連続"]!.timeline.map((e) => [e.date, e.name, e.summary])).toEqual([
+      ["2026-11-23", "＃連続", "＃連続 についての投稿が多い"],
+      ["2026-11-22", "連続", "連続 についての投稿が多い"],
+      ["2026-11-21", "#連続", "#連続 についての投稿が多い"],
+    ]);
+    expect(h["久しぶり"]).toMatchObject({ streakDays: 1, previousDate: "2026-11-21", appearances: 2 });
+    expect(h["新顔2"]).toMatchObject({ streakDays: 1, previousDate: null, appearances: 1, timeline: [] });
+    const r3 = (await read(storage, STORAGE_KEYS.report("2026-11-23"), DailyReportSchema))!;
+    expect(r3.trends[0]!.history).toMatchObject({ streakDays: 3 });
+    // 経緯には投稿本文・投稿者を入れない（過去の日のデータから消した後も残る）
+    expect(JSON.stringify(r.trends.map((t) => t.history))).not.toMatch(/投稿本文|user_/);
+    expect(r3.postsRemoved).toBe(true);
+    expect(r3.trends[0]!.history!.streakDays).toBe(3);
+  });
+
+  it("groups trends about the same event (validated); cached for the same premise; skipped at the AI daily limit", async () => {
+    const { storage } = tmpStorage();
+    const names = ["a", "b", "c", "d"];
+    const posts = Object.fromEntries(names.map((n, i) => [n, [post(i)]]));
+    const ids = Object.fromEntries(names.map((n) => [n, trendId(DATE, n)]));
+    const grouping = () => ({ groups: [{ trendIds: [ids.c, ids.a] }, { trendIds: [ids.b, "0000000000000000"] }, { trendIds: [ids.d] }] });
+    const ai = new FakeAssessor(undefined, grouping);
+    await runDaily(deps(storage, new FakeX(trends(...names), posts), { assessor: ai }));
+    expect(ai.groupCalls).toHaveLength(1);
+    const report = (await read(storage, STORAGE_KEYS.report(DATE), DailyReportSchema))!;
+    // 組の代表は最も順位の高いトレンド。未知 ID を含む組・1 件だけの組は捨てる
+    expect(report.trends.map((t) => [t.name, t.groupId ?? null])).toEqual([
+      ["a", ids.a],
+      ["b", null],
+      ["c", ids.a],
+      ["d", null],
+    ]);
+
+    // 同じ前提での再実行は送らない
+    const ai2 = new FakeAssessor(undefined, grouping);
+    await runDaily(deps(storage, new FakeX(trends(...names), posts), { assessor: ai2 }));
+    expect(ai2.groupCalls).toHaveLength(0);
+    expect((await read(storage, STORAGE_KEYS.report(DATE), DailyReportSchema))!.trends[2]!.groupId).toBe(ids.a);
+
+    // AI の 1 日の上限を超えるなら送らない（組なし）
+    const ai3 = new FakeAssessor(undefined, grouping);
+    await runDaily(deps(storage, new FakeX(trends("x", "y"), { x: [post(7)], y: [post(8)] }), { assessor: ai3, env: { ...env, MAX_AI_TRENDS_PER_DAY: 9 } }));
+    expect(ai3.calls.flat()).toHaveLength(1);
+    expect(ai3.groupCalls).toHaveLength(0);
+  });
+
+  it("rejects groupings with trends in more than one group, extra keys or a malformed shape", () => {
+    const ids = new Set(["a", "b", "c", "d"]);
+    expect(parseGroups({ groups: [{ trendIds: ["a", "b"] }, { trendIds: ["b", "c"] }, { trendIds: ["c", "d"], label: "x" }] }, ids).groups).toEqual([]);
+    expect(parseGroups({ groups: [{ trendIds: ["a", "a"] }, { trendIds: ["c", "d"] }] }, ids).groups).toEqual([["c", "d"]]);
+    expect(parseGroups({ trends: [] }, ids).groups).toEqual([]);
+    expect(parseGroups(null, ids).groups).toEqual([]);
+  });
+
   it("de-duplicates trend names and keeps today's index entry unique on re-runs", async () => {
     const { storage } = tmpStorage();
     await runDaily(deps(storage, new FakeX(trends("a", "a", "b"), { a: [post(1)], b: [post(2)] })));
@@ -203,6 +276,10 @@ describe("runDaily (X trends)", () => {
     ]);
     // キーワードの話題も AI でまとめる（渡す項目はトレンドと同じ）
     expect(ai.sentIds).toEqual(report.trends.map((t) => t.id));
+    // キーワードの項目は毎日載るため、経緯を付けず、グループ分けにも入れない（トレンドが 1 件だけなので送らない）
+    expect(report.trends.filter((t) => t.source === "keyword").every((t) => t.history === undefined)).toBe(true);
+    expect(report.trends[0]!.history).toBeDefined();
+    expect(ai.groupCalls).toHaveLength(0);
 
     // 上限に達したら、キーワードの検索もしない
     const { storage: s2 } = tmpStorage();

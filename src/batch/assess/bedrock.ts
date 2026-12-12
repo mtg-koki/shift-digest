@@ -1,6 +1,6 @@
 import { BedrockRuntimeClient, ConverseCommand, type ConverseCommandOutput } from "@aws-sdk/client-bedrock-runtime";
-import { SYSTEM_PROMPT, buildUserContent } from "./prompt";
-import { AssessRejected, type AssessInput, type Assessor } from "./types";
+import { GROUP_SYSTEM_PROMPT, SYSTEM_PROMPT, buildGroupContent, buildUserContent } from "./prompt";
+import { AssessRejected, type AssessInput, type AssessResult, type Assessor, type GroupInput } from "./types";
 
 export interface BedrockOptions {
   /** モデル ID または推論プロファイル ID */
@@ -47,12 +47,20 @@ export class BedrockAssessor implements Assessor {
       });
   }
 
-  async assess(items: AssessInput[], interestLabels: string[], signal: AbortSignal) {
+  assess(items: AssessInput[], interestLabels: string[], signal: AbortSignal): Promise<AssessResult> {
+    return this.converse(SYSTEM_PROMPT, buildUserContent(items, interestLabels), signal);
+  }
+
+  group(items: GroupInput[], signal: AbortSignal): Promise<AssessResult> {
+    return this.converse(GROUP_SYSTEM_PROMPT, buildGroupContent(items), signal);
+  }
+
+  private async converse(system: string, user: string, signal: AbortSignal): Promise<AssessResult> {
     const res: ConverseCommandOutput = await this.client.send(
       new ConverseCommand({
         modelId: this.opts.modelId,
-        system: [{ text: SYSTEM_PROMPT }],
-        messages: [{ role: "user", content: [{ text: buildUserContent(items, interestLabels) }] }],
+        system: [{ text: system }],
+        messages: [{ role: "user", content: [{ text: user }] }],
         inferenceConfig: { maxTokens: this.opts.maxOutputTokens, temperature: 0 },
       }),
       { abortSignal: AbortSignal.any([signal, AbortSignal.timeout(this.opts.timeoutMs * (this.opts.maxRetries + 1))]) },

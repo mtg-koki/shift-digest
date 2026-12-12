@@ -1,7 +1,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { AssessInput, Assessor } from "../src/batch/assess";
+import type { AssessInput, Assessor, GroupInput } from "../src/batch/assess";
 import { InterestsFileSchema, loadBatchEnv } from "../src/batch/config";
 import type { XClient, XSearchResult, XTrend, XTrendsResult } from "../src/batch/x/client";
 import type { Post } from "../src/shared/schema";
@@ -63,10 +63,18 @@ export const trends = (...names: string[]): XTrend[] => names.map((name, i) => (
 export class FakeAssessor implements Assessor {
   readonly info = { provider: "bedrock" as const, model: "test-model" };
   calls: AssessInput[][] = [];
-  constructor(private readonly output: (items: AssessInput[]) => unknown = defaultOutput) {}
+  groupCalls: GroupInput[][] = [];
+  constructor(
+    private readonly output: (items: AssessInput[]) => unknown = defaultOutput,
+    private readonly groupOutput: (items: GroupInput[]) => unknown = () => ({ groups: [] }),
+  ) {}
   async assess(items: AssessInput[]) {
     this.calls.push(items);
     return { raw: this.output(items), usage: { inputTokens: 100, outputTokens: 50 } };
+  }
+  async group(items: GroupInput[]) {
+    this.groupCalls.push(items);
+    return { raw: this.groupOutput(items), usage: { inputTokens: 40, outputTokens: 10 } };
   }
   get sentIds(): string[] {
     return this.calls.flat().map((i) => i.trendId);

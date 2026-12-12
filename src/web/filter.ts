@@ -25,6 +25,26 @@ export function filterTrends(trends: Trend[], f: ReaderFilter, marks: Marks, min
   });
 }
 
+/**
+ * 同じ話題のトレンド（groupId が同じもの）を 1 つにまとめる。並びは元の順で、各まとまりは最初に現れたトレンドが代表になる
+ * （絞り込みで代表が外れた場合は、残ったうちの最初のもの）。
+ */
+export function groupTrends(trends: Trend[]): Array<{ head: Trend; members: Trend[] }> {
+  const out: Array<{ head: Trend; members: Trend[] }> = [];
+  const byGroup = new Map<string, { head: Trend; members: Trend[] }>();
+  for (const t of trends) {
+    const g = t.groupId ? byGroup.get(t.groupId) : undefined;
+    if (g) {
+      g.members.push(t);
+      continue;
+    }
+    const entry = { head: t, members: [] as Trend[] };
+    if (t.groupId) byGroup.set(t.groupId, entry);
+    out.push(entry);
+  }
+  return out;
+}
+
 export function filterFromQuery(sp: URLSearchParams): ReaderFilter {
   const c = sp.get("category");
   return {

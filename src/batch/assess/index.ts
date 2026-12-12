@@ -2,10 +2,10 @@ import type { BatchEnv } from "../config";
 import { BedrockAssessor } from "./bedrock";
 import type { Assessor } from "./types";
 
-export type { Assessor, AssessInput, AssessResult } from "./types";
+export type { Assessor, AssessInput, AssessResult, GroupInput } from "./types";
 export { AssessRejected } from "./types";
-export { parseAssessments } from "./validate";
-export { PROMPT_VERSION } from "./prompt";
+export { parseAssessments, parseGroups } from "./validate";
+export { GROUP_POSTS_PER_TREND, GROUP_PROMPT_VERSION, PROMPT_VERSION } from "./prompt";
 
 /**
  * AI 評価器を作る。mock のときは null（AI を使わず、ルールベース評価だけで推薦する）。

@@ -8,6 +8,8 @@
 - トークンは SSM Parameter Store（SecureString）。bootstrap の Permissions Boundary にも SSM の読み取りを追加した
 - 「取得状態」の画面は `?view=status`（RSS 版の `?view=sources` は廃止）
 
+- 2026-12-12 追加: **経緯**（過去 30 日の日次データと比べた「N日連続」「N日ぶり」「初登場」と、過去の順位・AI のまとめ）と、**同じ話題のトレンドのまとまり**（AI のグループ分け。1 日 1 回、トレンド ID・名前・投稿本文 3 件だけを送る）。どちらも X API の追加の読み取りはない。詳細は README の「画面」「AI（Amazon Bedrock）でのまとめ」
+
 以下は検討時の案（記録として残す）。
 
 ## 1. 目的と範囲

@@ -4,7 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 import { DailyReportSchema, DigestIndexSchema, emptyUsage, LastRunSchema, STORAGE_KEYS, type DailyReport, type Trend } from "../src/shared/schema";
 import { DigestReader } from "../src/web/data";
 import { ArchivePage, PostItem, PostText, SavedPage, StatusPage, TrendsPage } from "../src/web/components/views";
-import { emptyFilter, filterFromQuery, filterToQuery, filterTrends, isInterest } from "../src/web/filter";
+import { emptyFilter, filterFromQuery, filterToQuery, filterTrends, groupTrends, isInterest } from "../src/web/filter";
+import { historyLabel } from "../src/shared/history";
 import { applyMark, emptyMarks, parseMarks, safeHref } from "../src/web/marks";
 import { post, tmpStorage } from "./helpers";
 
@@ -204,6 +205,56 @@ describe("trends page", () => {
     expect(filterFromQuery(new URLSearchParams("category=ai&interest=1&unread=1"))).toEqual(f);
     expect(filterFromQuery(new URLSearchParams("category=evil&interest=yes"))).toEqual(emptyFilter());
     expect(filterToQuery(emptyFilter())).toBe("/");
+  });
+
+  it("labels streaks, returns and first appearances, and shows earlier AI summaries as the history", async () => {
+    const h = (over: Partial<NonNullable<Trend["history"]>>) => ({ streakDays: 1, previousDate: null, appearances: 1, timeline: [], ...over });
+    expect(historyLabel(DATE, h({ streakDays: 3, previousDate: "2026-11-20", appearances: 3 }), 5)).toBe("3日連続");
+    expect(historyLabel(DATE, h({ previousDate: "2026-11-11", appearances: 2 }), 5)).toBe("10日ぶり");
+    expect(historyLabel(DATE, h({}), 5)).toBe("初登場");
+    // 過去のデータがなければ初登場とは言わない。経緯のない古いデータはラベルなし
+    expect(historyLabel(DATE, h({}), 0)).toBeNull();
+    expect(historyLabel(DATE, undefined, 5)).toBeNull();
+
+    const t = trend(1, {
+      name: "連続",
+      history: h({
+        streakDays: 2,
+        previousDate: "2026-11-20",
+        appearances: 3,
+        timeline: [
+          { date: "2026-11-20", rank: 4, name: "#連続", summary: "前日のまとめ" },
+          { date: "2026-11-15", rank: 9, name: "連続", summary: null },
+        ],
+      }),
+    });
+    const out = page(await new DigestReader(await seeded(report([t, trend(2, { history: h({}) })], { historyDays: 4 }))).latest());
+    expect(out).toContain("2日連続");
+    expect(out).toContain("初登場");
+    expect(out).toContain("これまでの経緯（過去 30 日で 2日）");
+    expect(out).toContain('href="/?date=2026-11-20"');
+    expect(out).toContain("前日のまとめ");
+    expect(out).toContain("（#連続）");
+    expect(out).toContain("まとめなし");
+  });
+
+  it("shows trends about the same event inside one card, keeping each trend's link, posts and actions", async () => {
+    const g = trend(1).id;
+    const ts = [trend(1, { groupId: g }), trend(2), trend(3, { groupId: g, name: "#関連" })];
+    expect(groupTrends(ts).map(({ head, members }) => [head.rank, members.map((m) => m.rank)])).toEqual([
+      [1, [3]],
+      [2, []],
+    ]);
+    // 代表が絞り込みで外れたら、残ったうちの最初のものが代表になる
+    expect(groupTrends([ts[1]!, ts[2]!]).map(({ head }) => head.rank)).toEqual([2, 3]);
+
+    const out = page(await new DigestReader(await seeded(report(ts))).latest());
+    expect((out.match(/<article/g) ?? []).length).toBe(2);
+    expect(out).toContain("同じ話題のトレンド（AI の判断）");
+    expect(out).toContain("ほか 1件");
+    expect(out).toContain(`href="https://x.com/search?q=%23%E9%96%A2%E9%80%A3&amp;src=trend_click"`);
+    expect((out.match(/代表投稿（1件）/g) ?? []).length).toBe(3);
+    expect((out.match(/>非表示</g) ?? []).length).toBe(3);
   });
 
   it("warns when the latest run failed and previous data is shown", async () => {
