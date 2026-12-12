@@ -154,9 +154,9 @@ variable "batch_settings" {
     # 日本（WOEID）。取得結果の国コードが X_EXPECTED_COUNTRY_CODE と違えば失敗にする（設定誤りの検出）
     X_WOEID                  = "23424856"
     X_EXPECTED_COUNTRY_CODE  = "JP"
-    X_MAX_TRENDS             = "5"
+    X_MAX_TRENDS             = "10"
     X_POSTS_PER_TREND        = "10"
-    X_MAX_POST_READS_PER_DAY = "100"
+    X_MAX_POST_READS_PER_DAY = "200"
     X_TIMEOUT_MS             = "15000"
     MAX_AI_TRENDS_PER_DAY    = "30"
     AI_BATCH_SIZE            = "5"
