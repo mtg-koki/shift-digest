@@ -87,7 +87,7 @@ export function DigestApp() {
     document.title = TITLES[key] ?? `${date} | Shift Digest`;
   }, [key, date]);
 
-  const warn = !storageOk && <p className="notice notice-warn">このブラウザーでは既読・保存を記録できません（プライベートモード等）。</p>;
+  const warn = !storageOk && <p className="notice notice-warn">このブラウザーでは保存・非表示を記録できません（プライベートモード等）。</p>;
   if (key === "saved")
     return (
       <>
