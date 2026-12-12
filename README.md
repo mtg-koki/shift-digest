@@ -11,6 +11,8 @@ X（旧 Twitter）の日本のトレンド上位と、それぞれの代表的�
 
 ## 構成
 
+AWS 構成図（AWS 公式アイコン・draw.io）: [docs/aws-architecture.drawio](docs/aws-architecture.drawio)
+
 ```
                                    （コード更新時・手動。apply だけ承認付き）
 GitHub Actions ──OIDC──▶ AWS  ├ Publish batch image: docker build → ECR（タグ = commit SHA）
