@@ -179,8 +179,11 @@ async function runLocked(deps: RunDeps, now: Date, date: string, log: NonNullabl
   }
   // 同名のトレンドは 1 つにする
   const seenNames = new Set<string>();
-  const rawTrends = trendsRes.trends.filter((t) => !seenNames.has(t.name) && seenNames.add(t.name)).slice(0, env.X_MAX_TRENDS);
-  log("trends fetched", { count: rawTrends.length, location: location.name });
+  const fromTrends = trendsRes.trends.filter((t) => !seenNames.has(t.name) && seenNames.add(t.name)).slice(0, env.X_MAX_TRENDS);
+  log("trends fetched", { count: fromTrends.length, location: location.name });
+  // 設定したキーワードの検索（技術分野など。トレンドと同じ名前は重複させない）
+  const fromKeywords = interests.searchKeywords.filter((k) => !seenNames.has(k) && seenNames.add(k)).map((name) => ({ name, tweetCount: null, keyword: true }));
+  const rawTrends: Array<{ name: string; tweetCount: number | null; keyword?: boolean }> = [...fromTrends, ...fromKeywords];
 
   // 2. 代表投稿（順に取得。1 日の投稿読み取り上限・実行時間の上限を守る。一部失敗は許容）
   let failedPosts = 0;
@@ -194,6 +197,7 @@ async function runLocked(deps: RunDeps, now: Date, date: string, log: NonNullabl
       name: t.name,
       tweetCount: t.tweetCount,
       category: "other",
+      ...(t.keyword ? { source: "keyword" as const } : {}),
       ...(matches.length ? { interestMatches: matches.map((m) => ({ theme: m.themeLabel, keyword: m.keyword })) } : {}),
       posts: [],
     };
