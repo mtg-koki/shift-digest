@@ -123,6 +123,15 @@ describe("trends page", () => {
     expect(out).not.toMatch(/必読/);
   });
 
+  it("lists keyword-search topics in their own section, without a trend rank", async () => {
+    const kw = trend(9, { name: "Claude", source: "keyword", tweetCount: null });
+    const out = page(await new DigestReader(await seeded(report([aiTrend, kw]))).latest());
+    expect(out).toContain("キーワード検索</h3>");
+    expect(out).toContain("キーワード（「Claude」）で検索した最近の投稿");
+    expect(out).not.toContain('<span class="rank">9.</span>');
+    expect(out.indexOf("#AIエージェント")).toBeLessThan(out.indexOf("キーワード検索</h3>"));
+  });
+
   it("does not show AI wording for rule-based trends", async () => {
     const out = page(await new DigestReader(await seeded(report([trend(2)]))).latest());
     expect(out).not.toContain("AI によるまとめ");

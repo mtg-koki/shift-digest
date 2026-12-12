@@ -30,6 +30,7 @@ export function buildHistories(date: string, trends: Pick<Trend, "id" | "name">[
   const seen = new Map<string, Map<string, TrendHistory["timeline"][number]>>();
   for (const r of days) {
     for (const t of r.trends) {
+      if (t.source === "keyword") continue;
       const k = trendNameKey(t.name);
       const byDate = seen.get(k) ?? new Map();
       const prev = byDate.get(r.date);

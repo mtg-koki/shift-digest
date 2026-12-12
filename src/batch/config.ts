@@ -15,6 +15,11 @@ export const InterestsFileSchema = z.object({
     )
     .min(1)
     .max(20),
+  /**
+   * トレンドとは別に、毎日 X で検索して載せるキーワード（技術分野など）。
+   * 1 語ごとに recent search を 1 回（投稿 10 件・費用は代表投稿 1 トレンド分）行う。トレンドと同じ名前なら重複させない
+   */
+  searchKeywords: z.array(z.string().min(1).max(40)).max(10).default([]),
 });
 export type Interests = z.infer<typeof InterestsFileSchema>;
 
@@ -83,7 +88,7 @@ export const BatchEnvSchema = z.object({
   /** トレンドごとの代表投稿数（X API の recent search は 10〜100） */
   X_POSTS_PER_TREND: int(10, 10, 100),
   /** 1 日に読む投稿数の上限（再実行を含む。費用の上限。超えそうなら代表投稿の取得をやめる） */
-  X_MAX_POST_READS_PER_DAY: int(200, 0, 10000),
+  X_MAX_POST_READS_PER_DAY: int(300, 0, 10000),
   X_TIMEOUT_MS: int(15000, 1000, 60000),
   X_MAX_BYTES: int(2_000_000, 10_000, 10_000_000),
   /** ローカル実行用の Bearer Token（.env に書く。Lambda では使わない） */
