@@ -10,7 +10,7 @@ import { safeHref, type MarkAction, type Marks } from "../marks";
 
 /**
  * 画面の URL。静的配信（index.html 1 枚）のため、表示内容はクエリで表す。
- *   /                     今日の X トレンド。&category= &interest=1 &unread=1 &hidden=1 で絞り込み
+ *   /                     今日の X トレンド。&category= &interest=1 &hidden=1 で絞り込み
  *   /?date=YYYY-MM-DD     その日のトレンド（投稿本文は最新の日だけ）
  *   /?view=archive        日別の一覧
  *   /?view=saved          保存したトレンド（この端末のブラウザー内）
@@ -119,14 +119,10 @@ function formatCount(n: number): string {
 }
 
 function Actions({ t, date, marks, act }: { t: Trend; date: string; marks: Marks; act: Act }) {
-  const read = !!marks.read[t.id];
   const hidden = !!marks.hidden[t.id];
   const saved = !!marks.saved[t.id];
   return (
     <div className="actions">
-      <button type="button" onClick={() => act({ type: read ? "unread" : "read", id: t.id })} aria-pressed={read}>
-        {read ? "未読に戻す" : "既読にする"}
-      </button>
       <button
         type="button"
         onClick={() => act(saved ? { type: "unsave", id: t.id } : { type: "save", id: t.id, item: { title: t.name, url: xUrls.search(t.name), sourceName: "X のトレンド", date } })}
@@ -146,7 +142,7 @@ export function TrendCard({ t, report, marks, act }: { t: Trend; report: DailyRe
   const search = safeHref(xUrls.search(t.name));
   const interest = isInterest(t, report.minRelevanceScore);
   return (
-    <article className={marks.read[t.id] ? "card card-read" : "card"} aria-labelledby={`t-${t.id}`}>
+    <article className="card" aria-labelledby={`t-${t.id}`}>
       <div className="card-meta">
         <span className={`badge badge-${t.category}`}>{CATEGORY_LABELS[t.category]}</span>
         {t.tweetCount !== null && <span>{formatCount(t.tweetCount)}件の投稿（24 時間）</span>}
@@ -159,17 +155,16 @@ export function TrendCard({ t, report, marks, act }: { t: Trend; report: DailyRe
       <h3 className="card-title" id={`t-${t.id}`}>
         <span className="rank">{t.rank}.</span>{" "}
         {search ? (
-          <a href={search} {...ext} onClick={() => act({ type: "read", id: t.id })}>
+          <a href={search} {...ext}>
             {t.name}
           </a>
         ) : (
           t.name
         )}
-        {marks.read[t.id] && <span className="muted small">（既読）</span>}
       </h3>
       {a?.summary && (
         <p className="card-summary">
-          <span className="reason-label">AI によるまとめ（代表投稿から作成。不正確な場合があります）:</span> {a.summary}
+          <span className="reason-label">AI によるまとめ:</span> {a.summary}
         </p>
       )}
       {a && a.assessor.provider === "bedrock" && (
@@ -221,9 +216,6 @@ function Filters({ filter, onChange, count, interestCount }: { filter: ReaderFil
         <Chip active={filter.interestOnly} onClick={() => onChange({ ...filter, interestOnly: !filter.interestOnly })} title="関心テーマのキーワード一致、または AI の関連度が高いトレンド">
           関心に合いそう（{interestCount}）
         </Chip>
-        <Chip active={filter.unreadOnly} onClick={() => onChange({ ...filter, unreadOnly: !filter.unreadOnly })}>
-          未読のみ
-        </Chip>
         <Chip active={filter.showHidden} onClick={() => onChange({ ...filter, showHidden: !filter.showHidden })}>
           非表示も表示
         </Chip>
@@ -273,7 +265,6 @@ export function TrendsPage({
   const { report } = view;
   const visible = report.trends.filter((t) => !marks.hidden[t.id]);
   const interestCount = visible.filter((t) => isInterest(t, report.minRelevanceScore)).length;
-  const unreadShown = list.filter((t) => !marks.read[t.id]).map((t) => t.id);
   const hasAi = report.trends.some((t) => t.assessment?.assessor.provider === "bedrock");
   return (
     <>
@@ -283,7 +274,7 @@ export function TrendsPage({
       </h2>
       <p className="note">
         X のトレンド上位と、それぞれの代表的な公開投稿です。
-        {hasAi ? "まとめは AI（Amazon Bedrock）が代表投稿から作ったもので、不正確な場合があります。" : ""}
+        {hasAi ? "まとめは AI（Amazon Bedrock）が代表投稿から作ったものです。" : ""}
         関連度は関心テーマ（{report.interests.map((l) => `「${l}」`).join("")}）との近さで、話題の重要性・正確性ではありません。
       </p>
       {report.status === "partial" && <p className="notice notice-info">一部のトレンドで代表投稿を取得できませんでした。</p>}
@@ -297,13 +288,6 @@ export function TrendsPage({
             <TrendCard key={t.id} t={t} report={report} marks={marks} act={act} />
           ))}
         </div>
-      )}
-      {unreadShown.length > 0 && (
-        <p className="list-actions">
-          <button type="button" className="chip" onClick={() => act({ type: "readMany", ids: unreadShown })}>
-            表示中の未読 {unreadShown.length}件をすべて既読にする
-          </button>
-        </p>
       )}
     </>
   );
@@ -346,7 +330,7 @@ export function SavedPage({ marks, act = noop }: { marks: Marks; act?: Act }) {
   return (
     <section>
       <h2 className="report-date">保存したトレンド</h2>
-      <p className="note">保存・既読・非表示はこのブラウザーの中だけに記録されます（他の端末とは同期しません）。</p>
+      <p className="note">保存・非表示はこのブラウザーの中だけに記録されます（他の端末とは同期しません）。</p>
       {items.length === 0 ? (
         <p className="empty">保存したトレンドはありません。</p>
       ) : (

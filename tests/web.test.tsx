@@ -111,7 +111,8 @@ describe("trends page", () => {
     expect(out).toContain("今日の");
     expect(out).toContain("#AIエージェント");
     expect(out).toContain("15.2万件の投稿");
-    expect(out).toContain("AI によるまとめ（代表投稿から作成。不正確な場合があります）");
+    expect(out).toContain("AI によるまとめ:");
+    expect(out).not.toContain("不正確な場合があります");
     expect(out).toContain("新しい AI エージェントの発表についての投稿が多い");
     expect(out).toContain("関連度 85");
     expect(out).toContain("関心に合いそう（エージェント）");
@@ -165,18 +166,16 @@ describe("trends page", () => {
     expect(out).not.toContain("代表投稿（");
   });
 
-  it("hides hidden trends, dims read ones, and filters by category, interest and unread", async () => {
+  it("hides hidden trends and filters by category and interest (no read state)", async () => {
     const view = await new DigestReader(await seeded(report([aiTrend, trend(2), trend(3)]))).latest();
-    let marks = applyMark(emptyMarks(), { type: "hide", id: trend(2).id });
-    marks = applyMark(marks, { type: "read", id: trend(3).id });
+    const marks = applyMark(emptyMarks(), { type: "hide", id: trend(2).id });
     const out = page(view, marks);
     expect(out).not.toContain("トレンド2");
-    expect(out).toContain("card card-read");
+    expect(out).not.toMatch(/既読|未読/);
     if (view.kind !== "ok") throw new Error("expected ok");
     const ts = view.report.trends;
     expect(filterTrends(ts, { ...emptyFilter(), category: "ai" }, marks, 60).map((t) => t.rank)).toEqual([1]);
     expect(filterTrends(ts, { ...emptyFilter(), interestOnly: true }, marks, 60).map((t) => t.rank)).toEqual([1]);
-    expect(filterTrends(ts, { ...emptyFilter(), unreadOnly: true }, marks, 60).map((t) => t.rank)).toEqual([1]);
     expect(filterTrends(ts, { ...emptyFilter(), showHidden: true }, marks, 60).map((t) => t.rank)).toEqual([1, 2, 3]);
     expect(page(view, marks, { ...emptyFilter(), category: "finance" })).toContain("条件に合うトレンドはありません");
   });
@@ -189,9 +188,10 @@ describe("trends page", () => {
   });
 
   it("round-trips filters through the URL (keeping the date) and rejects invalid values", () => {
-    const f = { category: "ai" as const, interestOnly: true, unreadOnly: true, showHidden: false };
-    expect(filterToQuery(f)).toBe("/?category=ai&interest=1&unread=1");
-    expect(filterToQuery(f, DATE)).toBe(`/?date=${DATE}&category=ai&interest=1&unread=1`);
+    const f = { category: "ai" as const, interestOnly: true, showHidden: false };
+    expect(filterToQuery(f)).toBe("/?category=ai&interest=1");
+    expect(filterToQuery(f, DATE)).toBe(`/?date=${DATE}&category=ai&interest=1`);
+    // 以前の unread=1 は無視する
     expect(filterFromQuery(new URLSearchParams("category=ai&interest=1&unread=1"))).toEqual(f);
     expect(filterFromQuery(new URLSearchParams("category=evil&interest=yes"))).toEqual(emptyFilter());
     expect(filterToQuery(emptyFilter())).toBe("/");
@@ -231,7 +231,7 @@ describe("other pages", () => {
     expect(out).toContain(`href="/?date=${DATE}"`);
     expect(html(<SavedPage marks={emptyMarks()} />)).toContain("保存したトレンドはありません");
     expect(parseMarks("{broken")).toEqual(emptyMarks());
-    expect(parseMarks(JSON.stringify({ read: { "not-an-id": "x" }, saved: { [aiTrend.id]: { title: "t", url: "javascript:alert(1)", sourceName: "s", date: DATE, savedAt: "2026-11-21T00:00:00.000Z" } } }))).toEqual(emptyMarks());
+    expect(parseMarks(JSON.stringify({ read: { [aiTrend.id]: "2026-11-21T00:00:00.000Z" }, hidden: { "not-an-id": "x" }, saved: { [aiTrend.id]: { title: "t", url: "javascript:alert(1)", sourceName: "s", date: DATE, savedAt: "2026-11-21T00:00:00.000Z" } } }))).toEqual(emptyMarks());
     expect(safeHref("javascript:alert(1)")).toBeNull();
     expect(safeHref("https://x.com/a")).toBe("https://x.com/a");
   });

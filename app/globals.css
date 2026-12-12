@@ -97,7 +97,6 @@ main.wrap { padding-top: 16px; padding-bottom: 32px; }
 .reason { margin: 4px 0 8px; font-size: 0.95rem; }
 .reason-label { color: var(--muted); font-size: 0.85rem; }
 .score { display: inline-block; margin-left: 8px; font-size: 0.8rem; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 6px; }
-.card-read, .row-read { opacity: 0.65; }
 .rows { list-style: none; padding: 0; margin: 0; }
 .row { padding: 10px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .row-title { margin: 2px 0 4px; }
@@ -125,7 +124,6 @@ table.sources th { color: var(--muted); font-weight: 600; white-space: nowrap; }
 .interest { font-size: 0.85rem; }
 .inbox-summary { margin: 8px 0 4px; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
 .day-heading { font-size: 0.95rem; margin: 18px 0 2px; padding-bottom: 4px; border-bottom: 2px solid var(--line); }
-.list-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 button.chip:disabled { opacity: 0.5; cursor: not-allowed; }
 
 /* X トレンド */

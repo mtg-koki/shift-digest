@@ -1,5 +1,5 @@
 /**
- * 既読・非表示・保存の状態（ブラウザーの localStorage にだけ保存する）。
+ * 非表示・保存の状態（ブラウザーの localStorage にだけ保存する）。
  * 端末・ブラウザー間で同期しない。ブラウザーのデータを消すと失われる（README 参照）。
  */
 export interface SavedItem {
@@ -11,27 +11,24 @@ export interface SavedItem {
 }
 
 export interface Marks {
-  read: Record<string, string>;
   hidden: Record<string, string>;
   saved: Record<string, SavedItem>;
 }
 
 export type MarkAction =
-  | { type: "read" | "unread" | "hide" | "unhide" | "unsave"; id: string }
-  | { type: "save"; id: string; item: Omit<SavedItem, "savedAt"> }
-  /** 表示中の記事をまとめて既読にする */
-  | { type: "readMany"; ids: string[] };
+  | { type: "hide" | "unhide" | "unsave"; id: string }
+  | { type: "save"; id: string; item: Omit<SavedItem, "savedAt"> };
 
 export const MARKS_KEY = "shift-digest:marks:v1";
 const RETENTION_MS = 180 * 86400_000;
 
-export const emptyMarks = (): Marks => ({ read: {}, hidden: {}, saved: {} });
+export const emptyMarks = (): Marks => ({ hidden: {}, saved: {} });
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === "object" && !Array.isArray(v);
 }
 
-/** 壊れた値・想定外の値は捨てる（localStorage は他のスクリプトや手動編集で変わり得る） */
+/** 壊れた値・想定外の値は捨てる（localStorage は他のスクリプトや手動編集で変わり得る）。以前の既読（read）は読まない */
 export function parseMarks(text: string | null): Marks {
   if (!text) return emptyMarks();
   try {
@@ -49,7 +46,7 @@ export function parseMarks(text: string | null): Marks {
         }
       }
     }
-    return { read: strMap(v.read), hidden: strMap(v.hidden), saved };
+    return { hidden: strMap(v.hidden), saved };
   } catch {
     return emptyMarks();
   }
@@ -57,17 +54,8 @@ export function parseMarks(text: string | null): Marks {
 
 export function applyMark(m: Marks, a: MarkAction, now = new Date()): Marks {
   const at = now.toISOString();
-  const next: Marks = { read: { ...m.read }, hidden: { ...m.hidden }, saved: { ...m.saved } };
+  const next: Marks = { hidden: { ...m.hidden }, saved: { ...m.saved } };
   switch (a.type) {
-    case "read":
-      next.read[a.id] = at;
-      break;
-    case "readMany":
-      for (const id of a.ids) if (!next.read[id]) next.read[id] = at;
-      break;
-    case "unread":
-      delete next.read[a.id];
-      break;
     case "hide":
       next.hidden[a.id] = at;
       break;
@@ -81,11 +69,9 @@ export function applyMark(m: Marks, a: MarkAction, now = new Date()): Marks {
       delete next.saved[a.id];
       break;
   }
-  // 既読・非表示は古いものから消す（保存は消さない）
+  // 非表示は古いものから消す（保存は消さない）
   const cutoff = now.getTime() - RETENTION_MS;
-  for (const k of ["read", "hidden"] as const) {
-    for (const [id, t] of Object.entries(next[k])) if (Date.parse(t) < cutoff) delete next[k][id];
-  }
+  for (const [id, t] of Object.entries(next.hidden)) if (Date.parse(t) < cutoff) delete next.hidden[id];
   return next;
 }
 

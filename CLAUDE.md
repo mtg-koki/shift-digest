@@ -4,9 +4,9 @@ Shift Digest: X の日本のトレンド上位と代表的な公開投稿を X A
 
 ## 構成（AWS）
 
-- Web: Next.js App Router を静的エクスポート（`out/`）→ S3（非公開）+ CloudFront（OAC）。画面は `index.html` 1 枚で、クエリで切り替え（`/` 今日のトレンド、`&category= &interest=1 &unread=1 &hidden=1` 絞り込み、`/?view=archive|saved|status`、`/?date=`）
+- Web: Next.js App Router を静的エクスポート（`out/`）→ S3（非公開）+ CloudFront（OAC）。画面は `index.html` 1 枚で、クエリで切り替え（`/` 今日のトレンド、`&category= &interest=1 &hidden=1` 絞り込み、`/?view=archive|saved|status`、`/?date=`）
 - アクセス制御: CloudFront Functions（viewer-request、全ビヘイビア）の Basic 認証 `infra/app/functions/basic-auth.js`。期待値は KeyValueStore の `basic-auth-sha256`（CLI で投入、Terraform・Git に入れない。未設定なら全員 401）
-- データ: ブラウザーが同一オリジンの `/data/*.json` を fetch。`index.json`（latest・日付一覧）、`reports/YYYY-MM-DD.json`（トレンド・まとめ・代表投稿）、`status/last-run.json`（使用量・推定費用）。既読・非表示・保存は localStorage のみ（同期なし）
+- データ: ブラウザーが同一オリジンの `/data/*.json` を fetch。`index.json`（latest・日付一覧）、`reports/YYYY-MM-DD.json`（トレンド・まとめ・代表投稿）、`status/last-run.json`（使用量・推定費用）。非表示・保存は localStorage のみ（同期なし。既読の機能は持たない）
 - バッチ: EventBridge Scheduler（毎日 7:00 Asia/Tokyo）→ Lambda コンテナー（`Dockerfile.lambda`、x86_64、VPC なし）。X API v2（`src/batch/x/`、app-only Bearer Token）でトレンド（WOEID）→ トレンドごとに recent search。同じ日に再実行すると当日分を作り直す（X API の課金が再度発生）
 - X API の Bearer Token: SSM Parameter Store の SecureString（`/<prefix>/x-bearer-token`、ユーザーが CLI で投入）。Lambda には名前だけを渡す。ローカルは `.env` の `X_BEARER_TOKEN`
 - AI（任意）: Amazon Bedrock Converse のみ（`src/batch/assess/bedrock.ts`）。トレンド名・投稿本文からまとめ・分類・関連度。モデル ID 未設定ならキーワード一致のみ（まとめなし）
@@ -34,7 +34,7 @@ terraform fmt -recursive infra && terraform -chdir=infra/app validate   # init -
 - X API の費用を守る: 1 日の投稿読み取り上限（`X_MAX_POST_READS_PER_DAY`）、トレンド数（既定 10）、実行回数（1 日 1 回）。単価は `X_PRICES`（公式で確認した値）
 - 外部への接続は `src/batch/net.ts` の検査（https のみ・内部アドレス拒否・リダイレクト先検査・サイズ/時間制限）を通す。X API はリダイレクトを追わない（認証ヘッダーを他のホストに送らない）
 - 画面に HTML を埋め込まない（`dangerouslySetInnerHTML` 禁止）。リンクは `safeHref` で http(s) のみ。画面・データに内部のパスや接続先を出さない
-- 文言は「今日のトレンド」「関心に合いそう」「AI によるまとめ（代表投稿から作成。不正確な場合があります）」。「必読」等を使わない。スコアは関心との関連度であり重要度ではない
+- 文言は「今日のトレンド」「関心に合いそう」「AI によるまとめ」（各まとめに「不正確な場合があります」は付けない。2026-12-12 ユーザー判断）。「必読」等を使わない。スコアは関心との関連度であり重要度ではない
 - 同じ名前のトレンドを重複登録しない。トレンド ID は日付＋トレンド名
 - 認証を外した状態・認証関数を関連付けない状態で CloudFront に配信しない。パスワード・ハッシュをコード・Git・state・ログ・フロントエンドに置かない
 - SSR・Server Actions・API Routes 等の実行時サーバー機能を使わない。サブパスのページを増やさない。DB・常時稼働サーバーを追加しない

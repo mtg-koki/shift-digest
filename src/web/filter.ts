@@ -6,11 +6,10 @@ export interface ReaderFilter {
   category: CategoryId | null;
   /** 関心に合いそうなトレンドだけ（キーワード一致、または関連度が下限以上） */
   interestOnly: boolean;
-  unreadOnly: boolean;
   showHidden: boolean;
 }
 
-export const emptyFilter = (): ReaderFilter => ({ category: null, interestOnly: false, unreadOnly: false, showHidden: false });
+export const emptyFilter = (): ReaderFilter => ({ category: null, interestOnly: false, showHidden: false });
 
 /** 関心に合いそうか。関連度は関心テーマとの近さで、重要度ではない */
 export function isInterest(t: Trend, minScore: number): boolean {
@@ -22,7 +21,6 @@ export function filterTrends(trends: Trend[], f: ReaderFilter, marks: Marks, min
     if (f.category && t.category !== f.category) return false;
     if (f.interestOnly && !isInterest(t, minScore)) return false;
     if (!f.showHidden && marks.hidden[t.id]) return false;
-    if (f.unreadOnly && marks.read[t.id]) return false;
     return true;
   });
 }
@@ -32,7 +30,6 @@ export function filterFromQuery(sp: URLSearchParams): ReaderFilter {
   return {
     category: (CATEGORY_IDS as readonly string[]).includes(c ?? "") ? (c as CategoryId) : null,
     interestOnly: sp.get("interest") === "1",
-    unreadOnly: sp.get("unread") === "1",
     showHidden: sp.get("hidden") === "1",
   };
 }
@@ -43,7 +40,6 @@ export function filterToQuery(f: ReaderFilter, date: string | null = null): stri
   if (date) q.set("date", date);
   if (f.category) q.set("category", f.category);
   if (f.interestOnly) q.set("interest", "1");
-  if (f.unreadOnly) q.set("unread", "1");
   if (f.showHidden) q.set("hidden", "1");
   const s = q.toString();
   return s ? `/?${s}` : "/";
