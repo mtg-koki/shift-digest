@@ -31,6 +31,25 @@
         },
         "assessedAt": "2026-12-06T13:23:01.068Z"
       },
+      "history": {
+        "streakDays": 3,
+        "previousDate": "2026-12-05",
+        "appearances": 3,
+        "timeline": [
+          {
+            "date": "2026-12-05",
+            "rank": 2,
+            "name": "#架空AIエージェント",
+            "summary": "【架空のまとめ】新しいエージェント機能の発表について、試した感想の投稿が多い"
+          },
+          {
+            "date": "2026-12-04",
+            "rank": 7,
+            "name": "架空AIエージェント",
+            "summary": "【架空のまとめ】発表の予告についての投稿が多い"
+          }
+        ]
+      },
       "posts": [
         {
           "id": "1900000000000001100",
@@ -89,6 +108,12 @@
           "model": null
         },
         "assessedAt": "2026-12-06T13:23:01.068Z"
+      },
+      "history": {
+        "streakDays": 1,
+        "previousDate": null,
+        "appearances": 1,
+        "timeline": []
       },
       "posts": [
         {
@@ -149,6 +174,20 @@
         },
         "assessedAt": "2026-12-06T13:23:01.068Z"
       },
+      "groupId": "81d44c80ae807883",
+      "history": {
+        "streakDays": 1,
+        "previousDate": "2026-11-24",
+        "appearances": 2,
+        "timeline": [
+          {
+            "date": "2026-11-24",
+            "rank": 5,
+            "name": "【架空】日銀会合",
+            "summary": null
+          }
+        ]
+      },
       "posts": [
         {
           "id": "1900000000000000800",
@@ -201,6 +240,12 @@
           "model": null
         },
         "assessedAt": "2026-12-06T13:23:01.068Z"
+      },
+      "history": {
+        "streakDays": 1,
+        "previousDate": null,
+        "appearances": 1,
+        "timeline": []
       },
       "posts": [
         {
@@ -261,6 +306,20 @@
         },
         "assessedAt": "2026-12-06T13:23:01.068Z"
       },
+      "groupId": "81d44c80ae807883",
+      "history": {
+        "streakDays": 2,
+        "previousDate": "2026-12-05",
+        "appearances": 2,
+        "timeline": [
+          {
+            "date": "2026-12-05",
+            "rank": 3,
+            "name": "【架空】国会審議",
+            "summary": "【架空のまとめ】審議日程についての投稿が多い"
+          }
+        ]
+      },
       "posts": [
         {
           "id": "1900000000000000800",
@@ -309,6 +368,7 @@
   ],
   "minRelevanceScore": 60,
   "postsRemoved": false,
+  "historyDays": 6,
   "stats": {
     "usage": {
       "xRequests": 6,

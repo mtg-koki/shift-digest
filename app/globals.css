@@ -141,3 +141,20 @@ button.chip:disabled { opacity: 0.5; cursor: not-allowed; }
 .post-x { margin-left: auto; color: var(--fg); }
 .post-text { margin: 6px 0 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .post-time { text-decoration: none; }
+
+/* 経緯・同じ話題のトレンド */
+.history-label { font-weight: 700; font-size: 0.75rem; padding: 0 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--fg); }
+.history-new { background: var(--info-bg); }
+.history { margin: 4px 0 10px; }
+.history > summary { cursor: pointer; color: var(--accent); font-size: 0.9rem; }
+.history-list { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 6px; font-size: 0.9rem; }
+.history-list li { display: grid; gap: 2px; border-left: 2px solid var(--line); padding-left: 10px; }
+.history-date { font-size: 0.8rem; }
+.related { margin-top: 12px; border-top: 1px dashed var(--line); padding-top: 8px; }
+.related-title { margin: 0 0 6px; }
+.related-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+.related-item { border-left: 3px solid var(--line); padding-left: 10px; }
+.related-name { font-size: 0.98rem; margin: 4px 0; }
+.related-name a { color: var(--fg); text-decoration: none; }
+.related-name a:hover { text-decoration: underline; }
+.related-count { font-weight: 400; }

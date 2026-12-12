@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { z } from "zod";
 import { addDays, jstDate } from "../shared/date";
+import { buildHistories, HISTORY_LOOKBACK_DAYS } from "../shared/history";
 import {
   DailyReportSchema,
   DigestIndexSchema,
@@ -18,7 +19,7 @@ import {
   type Usage,
 } from "../shared/schema";
 import type { Storage } from "../shared/storage";
-import { AssessRejected, parseAssessments, PROMPT_VERSION, type Assessor } from "./assess";
+import { AssessRejected, GROUP_POSTS_PER_TREND, GROUP_PROMPT_VERSION, parseAssessments, parseGroups, PROMPT_VERSION, type Assessor } from "./assess";
 import { interestsHash, keywordMatches, X_PRICES, type BatchEnv, type Interests } from "./config";
 import { searchQuery, type XClient } from "./x/client";
 
@@ -271,13 +272,38 @@ async function runLocked(deps: RunDeps, now: Date, date: string, log: NonNullabl
       }
     }
   }
+  // 3b. 同じ出来事のトレンドのまとまり（その日の代表投稿のあるトレンドをまとめて 1 回だけ AI に送る。前提が同じなら再送しない）
+  const groups = deps.assessor ? await groupTrends(deps.assessor, trends, state, date, usage, runUsage, env, deadline, signal, log) : [];
+
   // 評価結果・使用量を先に保存（後続が失敗しても再実行で再評価・再課金を増やさない）
   await saveState();
 
   const at = now.toISOString();
+  const groupOf = new Map<string, string>();
+  for (const g of groups) {
+    const members = trends.filter((t) => g.includes(t.id));
+    const primary = members.reduce((a, b) => (b.rank < a.rank ? b : a));
+    for (const m of members) groupOf.set(m.id, primary.id);
+  }
+
+  // 過去の日次データ（トレンド名・順位・AI のまとめ）から経緯を計算する。読めない日は飛ばす
+  const prev = await readJson(storage, STORAGE_KEYS.index, DigestIndexSchema).catch(() => null);
+  const past: DailyReport[] = [];
+  for (const d of prev?.dates ?? []) {
+    if (d.date >= date || d.date < addDays(date, -HISTORY_LOOKBACK_DAYS)) continue;
+    try {
+      const r = await readJson(storage, STORAGE_KEYS.report(d.date), DailyReportSchema);
+      if (r) past.push(r);
+    } catch (e) {
+      log("could not read an older report for history", { date: d.date, error: e instanceof Error ? e.message : String(e) });
+    }
+  }
+  const { histories, historyDays } = buildHistories(date, trends, past);
+
   const finished: Trend[] = trends.map((t) => {
     const assessment = cached(t) ?? ruleAssessment(t.name, interests, at);
-    return { ...t, category: assessment.category, assessment };
+    const groupId = groupOf.get(t.id);
+    return { ...t, category: assessment.category, assessment, ...(groupId ? { groupId } : {}), history: histories.get(t.id) };
   });
 
   // 4. 日次データを保存し、読み戻して検証
@@ -292,6 +318,7 @@ async function runLocked(deps: RunDeps, now: Date, date: string, log: NonNullabl
     interests: interests.themes.map((t) => t.label),
     minRelevanceScore: env.MIN_RELEVANCE_SCORE,
     postsRemoved: false,
+    historyDays,
     stats: { usage: runUsage },
   });
   const reportKey = STORAGE_KEYS.report(date);
@@ -300,7 +327,6 @@ async function runLocked(deps: RunDeps, now: Date, date: string, log: NonNullabl
   if (!verify || verify.trends.length !== report.trends.length) throw new Error("report verification failed");
 
   // 5. latest 参照（index）を更新（旧形式の index は引き継がない）
-  const prev = await readJson(storage, STORAGE_KEYS.index, DigestIndexSchema).catch(() => null);
   const dates = (prev?.dates ?? []).filter((d) => d.date !== date);
   dates.push({ date, trendCount: finished.length, status, generatedAt: report.generatedAt });
   dates.sort((a, b) => b.date.localeCompare(a.date));
@@ -325,8 +351,73 @@ async function runLocked(deps: RunDeps, now: Date, date: string, log: NonNullabl
   return { status, date, trends: finished.length, usage: runUsage };
 }
 
+/**
+ * 同じ出来事についてのトレンドの組を AI に判断させる（AI の送信上限の範囲で 1 日 1 回。前提が同じなら前回の結果を使う）。
+ * 失敗したら組なし（各トレンドを単独で表示）。結果は parseGroups で検証する。
+ */
+async function groupTrends(
+  assessor: Assessor,
+  trends: Trend[],
+  state: State,
+  date: string,
+  usage: Usage,
+  runUsage: Usage,
+  env: BatchEnv,
+  deadline: number,
+  signal: () => AbortSignal,
+  log: NonNullable<RunDeps["log"]>,
+): Promise<string[][]> {
+  const targets = trends.filter((t) => t.posts.length > 0);
+  if (targets.length < 2) return [];
+  const key = createHash("sha256")
+    .update(
+      [
+        targets.map((t) => `${t.id}:${t.posts.slice(0, GROUP_POSTS_PER_TREND).map((p) => p.id).join(",")}`).join(";"),
+        assessor.info.provider,
+        assessor.info.model ?? "",
+        GROUP_PROMPT_VERSION,
+      ].join("\n"),
+    )
+    .digest("hex")
+    .slice(0, 24);
+  const cached = state.groupings?.[date];
+  if (cached?.key === key) return cached.groups;
+  if (usage.aiTrends + targets.length > env.MAX_AI_TRENDS_PER_DAY) {
+    log("AI daily limit reached; skip grouping");
+    return [];
+  }
+  if (Date.now() > deadline) return [];
+  for (const u of [usage, runUsage]) {
+    u.aiCalls++;
+    u.aiTrends += targets.length;
+  }
+  const add = (t: { inputTokens: number; outputTokens: number }) => {
+    for (const u of [usage, runUsage]) {
+      u.inputTokens += t.inputTokens;
+      u.outputTokens += t.outputTokens;
+    }
+  };
+  try {
+    const res = await assessor.group(
+      targets.map((t) => ({ trendId: t.id, name: t.name, posts: t.posts.slice(0, GROUP_POSTS_PER_TREND).map((p) => p.text) })),
+      signal(),
+    );
+    add(res.usage);
+    const { groups, rejected } = parseGroups(res.raw, new Set(targets.map((t) => t.id)));
+    if (rejected.length) log("AI grouping partly rejected", { rejected: rejected.slice(0, 5) });
+    state.groupings = { ...state.groupings, [date]: { key, groups } };
+    log("AI grouped", { trends: targets.length, groups: groups.length, usage: res.usage });
+    return groups;
+  } catch (e) {
+    if (e instanceof AssessRejected) add(e.usage);
+    log("AI grouping failed; skipped", { error: e instanceof Error ? e.message : String(e) });
+    return [];
+  }
+}
+
 function pruneState(state: State, date: string, retentionDays: number) {
   const cutoff = addDays(date, -retentionDays);
   for (const [id, c] of Object.entries(state.assessments)) if (c.date < cutoff) delete state.assessments[id];
+  for (const d of Object.keys(state.groupings ?? {})) if (d < cutoff) delete state.groupings![d];
   for (const d of Object.keys(state.usageByDate)) if (d < cutoff) delete state.usageByDate[d];
 }

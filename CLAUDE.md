@@ -9,7 +9,8 @@ Shift Digest: X の日本のトレンド上位と代表的な公開投稿を X A
 - データ: ブラウザーが同一オリジンの `/data/*.json` を fetch。`index.json`（latest・日付一覧）、`reports/YYYY-MM-DD.json`（トレンド・まとめ・代表投稿）、`status/last-run.json`（使用量・推定費用）。非表示・保存は localStorage のみ（同期なし。既読の機能は持たない）
 - バッチ: EventBridge Scheduler（毎日 7:00 Asia/Tokyo）→ Lambda コンテナー（`Dockerfile.lambda`、x86_64、VPC なし）。X API v2（`src/batch/x/`、app-only Bearer Token）でトレンド（WOEID）→ トレンドごとに recent search。同じ日に再実行すると当日分を作り直す（X API の課金が再度発生）
 - X API の Bearer Token: SSM Parameter Store の SecureString（`/<prefix>/x-bearer-token`、ユーザーが CLI で投入）。Lambda には名前だけを渡す。ローカルは `.env` の `X_BEARER_TOKEN`
-- AI（任意）: Amazon Bedrock Converse のみ（`src/batch/assess/bedrock.ts`）。トレンド名・投稿本文からまとめ・分類・関連度。モデル ID 未設定ならキーワード一致のみ（まとめなし）
+- AI（任意）: Amazon Bedrock Converse のみ（`src/batch/assess/bedrock.ts`）。トレンド名・投稿本文からまとめ・分類・関連度、その後に 1 日 1 回、同じ話題のトレンドのグループ分け（`parseGroups` で検証）。モデル ID 未設定ならキーワード一致のみ（まとめ・まとまりなし）
+- 経緯（`src/shared/history.ts`）: バッチが過去 30 日の日次データのトレンド名・順位・AI のまとめから「N日連続」等と過去のまとめを計算して日次データに書く。投稿本文・投稿者は使わない・書かない
 - S3 は 2 バケット: site（Web ＋ `data/`）と internal（`state/` `locks/`。配信しない）
 - IaC: `infra/bootstrap` → `infra/app`。CI/CD は GitHub Actions + OIDC、apply 等は手動かつ `production` の承認付き。リソース名は `shift-digest-<略称>[-<用途>]-01`
 

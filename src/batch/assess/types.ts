@@ -11,6 +11,13 @@ export interface AssessInput {
   posts: string[];
 }
 
+/** グループ分けに渡す情報（トレンド ID・名前・代表投稿の本文の一部だけ） */
+export interface GroupInput {
+  trendId: string;
+  name: string;
+  posts: string[];
+}
+
 export interface AssessResult {
   /** 未検証の出力。呼び出し側で parseAssessments により検証する */
   raw: unknown;
@@ -20,6 +27,8 @@ export interface AssessResult {
 export interface Assessor {
   readonly info: AssessorInfo;
   assess(items: AssessInput[], interestLabels: string[], signal: AbortSignal): Promise<AssessResult>;
+  /** その日のトレンドのうち、同じ出来事についてのものの組（未検証。parseGroups で検証する） */
+  group(items: GroupInput[], signal: AbortSignal): Promise<AssessResult>;
 }
 
 /** API 呼び出しは成功したが使える出力がなかった（トークンは消費済み） */

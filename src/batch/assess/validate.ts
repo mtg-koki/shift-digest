@@ -59,3 +59,48 @@ export function parseAssessments(raw: unknown, inputIds: Set<string>): ParsedAss
   }
   return { accepted, rejected };
 }
+
+/** 1 回のグループ分けで受け付ける組の数・組の大きさの上限 */
+const MAX_GROUPS = 20;
+const MAX_GROUP_SIZE = 10;
+
+/**
+ * グループ分けの出力を検証する。
+ * - 形が不正なら組なし
+ * - 組ごとに検査し、未知の ID・同じ組の中の重複・余分なキー・2 件未満の組は、その組だけ捨てる
+ * - 複数の組に入ったトレンドは曖昧なので、そのトレンドを含む組をすべて捨てる
+ */
+export function parseGroups(raw: unknown, inputIds: Set<string>): { groups: string[][]; rejected: string[] } {
+  const rejected: string[] = [];
+  const list =
+    raw && typeof raw === "object" && Array.isArray((raw as { groups?: unknown }).groups) ? (raw as { groups: unknown[] }).groups : null;
+  if (!list) return { groups: [], rejected: ["output is not {groups: [...]}"] };
+  const GroupSchema = z.object({ trendIds: z.array(z.string()).min(2).max(MAX_GROUP_SIZE) }).strict();
+  const candidates: string[][] = [];
+  for (const item of list.slice(0, MAX_GROUPS)) {
+    const p = GroupSchema.safeParse(item);
+    if (!p.success) {
+      rejected.push("invalid group");
+      continue;
+    }
+    const ids = p.data.trendIds;
+    if (ids.some((id) => !inputIds.has(id))) {
+      rejected.push("unknown trendId");
+      continue;
+    }
+    if (new Set(ids).size !== ids.length) {
+      rejected.push("duplicate trendId in a group");
+      continue;
+    }
+    candidates.push(ids);
+  }
+  if (list.length > MAX_GROUPS) rejected.push("too many groups");
+  const count = new Map<string, number>();
+  for (const g of candidates) for (const id of g) count.set(id, (count.get(id) ?? 0) + 1);
+  const groups = candidates.filter((g) => {
+    const ok = g.every((id) => count.get(id) === 1);
+    if (!ok) rejected.push("trendId in more than one group");
+    return ok;
+  });
+  return { groups, rejected };
+}

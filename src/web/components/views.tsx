@@ -5,7 +5,8 @@ import { useMemo, type ReactNode } from "react";
 import { formatJst } from "../../shared/date";
 import { CATEGORY_DESCRIPTIONS, CATEGORY_IDS, CATEGORY_LABELS, xUrls, type DailyReport, type Post, type Trend, type Usage } from "../../shared/schema";
 import type { ArchiveView, ReportView, RunStatus } from "../data";
-import { filterTrends, isInterest, type ReaderFilter } from "../filter";
+import { historyLabel } from "../../shared/history";
+import { filterTrends, groupTrends, isInterest, type ReaderFilter } from "../filter";
 import { safeHref, type MarkAction, type Marks } from "../marks";
 
 /**
@@ -137,14 +138,112 @@ function Actions({ t, date, marks, act }: { t: Trend; date: string; marks: Marks
   );
 }
 
-export function TrendCard({ t, report, marks, act }: { t: Trend; report: DailyReport; marks: Marks; act: Act }) {
-  const a = t.assessment;
+function HistoryLabel({ t, report }: { t: Trend; report: DailyReport }) {
+  const label = historyLabel(report.date, t.history, report.historyDays);
+  if (!label) return null;
+  const title =
+    label === "初登場"
+      ? `過去 ${report.historyDays} 日分のデータ（最大 30 日）の上位には入っていません`
+      : "過去のトレンド上位との比較（トレンド名で照合。データのない日があると連続は途切れます）";
+  return (
+    <span className={label === "初登場" ? "history-label history-new" : "history-label"} title={title}>
+      {label}
+    </span>
+  );
+}
+
+/** これまでの経緯（過去の日の順位と AI によるまとめ） */
+function HistoryTimeline({ t }: { t: Trend }) {
+  const h = t.history;
+  if (!h || h.timeline.length === 0) return null;
+  return (
+    <details className="history">
+      <summary>
+        これまでの経緯（過去 30 日で {h.appearances - 1}日）
+      </summary>
+      <ol className="history-list">
+        {h.timeline.map((e) => (
+          <li key={e.date}>
+            <span className="history-date">
+              <Link href={pageHref({ date: e.date })}>{e.date}</Link> <span className="muted">{e.rank}位</span>
+              {e.name !== t.name && <span className="muted">（{e.name}）</span>}
+            </span>
+            <span className="history-summary">{e.summary ? <><span className="reason-label">AI によるまとめ:</span> {e.summary}</> : <span className="muted">まとめなし</span>}</span>
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
+}
+
+function TrendName({ t }: { t: Trend }) {
   const search = safeHref(xUrls.search(t.name));
-  const interest = isInterest(t, report.minRelevanceScore);
+  return search ? (
+    <a href={search} {...ext}>
+      {t.name}
+    </a>
+  ) : (
+    <>{t.name}</>
+  );
+}
+
+function Posts({ t }: { t: Trend }) {
+  return (
+    <>
+      {t.posts.length > 0 && (
+        <details className="posts">
+          <summary>代表投稿（{t.posts.length}件）</summary>
+          <ul className="post-list">
+            {t.posts.map((p) => (
+              <PostItem key={p.id} p={p} />
+            ))}
+          </ul>
+        </details>
+      )}
+      {t.postsError && <p className="muted small">{t.postsError}</p>}
+    </>
+  );
+}
+
+/** 同じ話題と AI が判断したトレンド（代表のカードの中に並べる） */
+function RelatedTrends({ members, report, marks, act }: { members: Trend[]; report: DailyReport; marks: Marks; act: Act }) {
+  if (members.length === 0) return null;
+  return (
+    <section className="related" aria-label="同じ話題のトレンド">
+      <p className="related-title small muted">同じ話題のトレンド（AI の判断）</p>
+      <ul className="related-list">
+        {members.map((m) => (
+          <li key={m.id} className="related-item">
+            <div className="card-meta">
+              <HistoryLabel t={m} report={report} />
+              {m.tweetCount !== null && <span>{formatCount(m.tweetCount)}件の投稿（24 時間）</span>}
+            </div>
+            <h4 className="related-name" id={`t-${m.id}`}>
+              <span className="rank">{m.rank}.</span> <TrendName t={m} />
+            </h4>
+            {m.assessment?.summary && (
+              <p className="card-summary small">
+                <span className="reason-label">AI によるまとめ:</span> {m.assessment.summary}
+              </p>
+            )}
+            <Posts t={m} />
+            <HistoryTimeline t={m} />
+            <Actions t={m} date={report.date} marks={marks} act={act} />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+export function TrendCard({ t, report, marks, act, members = [] }: { t: Trend; report: DailyReport; marks: Marks; act: Act; members?: Trend[] }) {
+  const a = t.assessment;
+  const interest = isInterest(t, report.minRelevanceScore) || members.some((m) => isInterest(m, report.minRelevanceScore));
   return (
     <article className="card" aria-labelledby={`t-${t.id}`}>
       <div className="card-meta">
         <span className={`badge badge-${t.category}`}>{CATEGORY_LABELS[t.category]}</span>
+        <HistoryLabel t={t} report={report} />
         {t.tweetCount !== null && <span>{formatCount(t.tweetCount)}件の投稿（24 時間）</span>}
         {interest && (
           <span className="interest" title="関心テーマとの関連（キーワード一致、または AI の関連度）。重要度ではありません。">
@@ -153,14 +252,8 @@ export function TrendCard({ t, report, marks, act }: { t: Trend; report: DailyRe
         )}
       </div>
       <h3 className="card-title" id={`t-${t.id}`}>
-        <span className="rank">{t.rank}.</span>{" "}
-        {search ? (
-          <a href={search} {...ext}>
-            {t.name}
-          </a>
-        ) : (
-          t.name
-        )}
+        <span className="rank">{t.rank}.</span> <TrendName t={t} />
+        {members.length > 0 && <span className="related-count muted small"> ほか {members.length}件</span>}
       </h3>
       {a?.summary && (
         <p className="card-summary">
@@ -175,18 +268,10 @@ export function TrendCard({ t, report, marks, act }: { t: Trend; report: DailyRe
           </span>
         </p>
       )}
-      {t.posts.length > 0 && (
-        <details className="posts">
-          <summary>代表投稿（{t.posts.length}件）</summary>
-          <ul className="post-list">
-            {t.posts.map((p) => (
-              <PostItem key={p.id} p={p} />
-            ))}
-          </ul>
-        </details>
-      )}
-      {t.postsError && <p className="muted small">{t.postsError}</p>}
+      <Posts t={t} />
+      <HistoryTimeline t={t} />
       <Actions t={t} date={report.date} marks={marks} act={act} />
+      <RelatedTrends members={members} report={report} marks={marks} act={act} />
     </article>
   );
 }
@@ -274,7 +359,8 @@ export function TrendsPage({
       </h2>
       <p className="note">
         X のトレンド上位と、それぞれの代表的な公開投稿です。
-        {hasAi ? "まとめは AI（Amazon Bedrock）が代表投稿から作ったものです。" : ""}
+        {hasAi ? "まとめと「同じ話題」のまとまりは AI（Amazon Bedrock）が代表投稿から作ったものです。" : ""}
+        「N日連続」「N日ぶり」「初登場」は過去 30 日の上位との比較です。
         関連度は関心テーマ（{report.interests.map((l) => `「${l}」`).join("")}）との近さで、話題の重要性・正確性ではありません。
       </p>
       {report.status === "partial" && <p className="notice notice-info">一部のトレンドで代表投稿を取得できませんでした。</p>}
@@ -284,8 +370,8 @@ export function TrendsPage({
         <p className="empty">{report.trends.length === 0 ? "トレンドはありませんでした。" : "条件に合うトレンドはありません。"}</p>
       ) : (
         <div className="cards">
-          {list.map((t) => (
-            <TrendCard key={t.id} t={t} report={report} marks={marks} act={act} />
+          {groupTrends(list).map(({ head, members }) => (
+            <TrendCard key={head.id} t={head} report={report} marks={marks} act={act} members={members} />
           ))}
         </div>
       )}
