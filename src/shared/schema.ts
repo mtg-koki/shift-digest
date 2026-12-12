@@ -90,6 +90,8 @@ export const TrendSchema = z.object({
   tweetCount: z.number().int().nonnegative().nullable(),
   /** 表示用の分類（評価がなければ other） */
   category: CategoryIdSchema,
+  /** keyword: トレンドではなく、設定したキーワードで検索した話題（省略時はトレンド） */
+  source: z.enum(["trend", "keyword"]).optional(),
   /** トレンド名に含まれる関心テーマのキーワード（キーワード一致。テーマごとに 1 語） */
   interestMatches: z.array(z.object({ theme: z.string().max(80), keyword: z.string().max(80) })).max(20).optional(),
   assessment: AssessmentSchema.optional(),

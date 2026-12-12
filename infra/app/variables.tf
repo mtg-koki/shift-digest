@@ -156,7 +156,7 @@ variable "batch_settings" {
     X_EXPECTED_COUNTRY_CODE  = "JP"
     X_MAX_TRENDS             = "10"
     X_POSTS_PER_TREND        = "10"
-    X_MAX_POST_READS_PER_DAY = "200"
+    X_MAX_POST_READS_PER_DAY = "300"
     X_TIMEOUT_MS             = "15000"
     MAX_AI_TRENDS_PER_DAY    = "30"
     AI_BATCH_SIZE            = "5"

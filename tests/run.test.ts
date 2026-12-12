@@ -188,6 +188,32 @@ describe("runDaily (X trends)", () => {
     expect((await read(storage, STORAGE_KEYS.index, DigestIndexSchema))!.dates).toHaveLength(1);
   });
 
+  it("adds configured search keywords after the trends (no duplicates with trend names) and respects the daily post-read cap", async () => {
+    const { storage } = tmpStorage();
+    const kw = { ...interests, searchKeywords: ["Claude", "a", "クラウド"] };
+    const x = new FakeX(trends("a"), { a: [post(1)], Claude: [post(2)], クラウド: [post(3)] });
+    const ai = new FakeAssessor();
+    expect(await runDaily(deps(storage, x, { interests: kw, assessor: ai }))).toMatchObject({ status: "ok", trends: 3 });
+    expect(x.queries).toEqual(['"a" lang:ja -is:retweet', '"Claude" lang:ja -is:retweet', '"クラウド" lang:ja -is:retweet']);
+    const report = (await read(storage, STORAGE_KEYS.report(DATE), DailyReportSchema))!;
+    expect(report.trends.map((t) => [t.rank, t.name, t.source ?? "trend", t.tweetCount])).toEqual([
+      [1, "a", "trend", 12000],
+      [2, "Claude", "keyword", null],
+      [3, "クラウド", "keyword", null],
+    ]);
+    // キーワードの話題も AI でまとめる（渡す項目はトレンドと同じ）
+    expect(ai.sentIds).toEqual(report.trends.map((t) => t.id));
+
+    // 上限に達したら、キーワードの検索もしない
+    const { storage: s2 } = tmpStorage();
+    const x2 = new FakeX(trends("a"), { a: [post(1)] });
+    const capped = { ...env, X_MAX_POST_READS_PER_DAY: env.X_POSTS_PER_TREND };
+    await runDaily(deps(s2, x2, { interests: kw, env: capped }));
+    expect(x2.queries).toEqual(['"a" lang:ja -is:retweet']);
+    const r2 = (await read(s2, STORAGE_KEYS.report(DATE), DailyReportSchema))!;
+    expect(r2.trends.filter((t) => t.source === "keyword").every((t) => t.posts.length === 0 && !!t.postsError)).toBe(true);
+  });
+
   it("does not update the index when the report write fails", async () => {
     const { storage } = tmpStorage();
     await runDaily(deps(storage, new FakeX(trends("a"), { a: [post(1)] })));

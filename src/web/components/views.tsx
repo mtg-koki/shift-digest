@@ -125,7 +125,13 @@ function Actions({ t, date, marks, act }: { t: Trend; date: string; marks: Marks
     <div className="actions">
       <button
         type="button"
-        onClick={() => act(saved ? { type: "unsave", id: t.id } : { type: "save", id: t.id, item: { title: t.name, url: xUrls.search(t.name), sourceName: "X のトレンド", date } })}
+        onClick={() =>
+          act(
+            saved
+              ? { type: "unsave", id: t.id }
+              : { type: "save", id: t.id, item: { title: t.name, url: xUrls.search(t.name), sourceName: t.source === "keyword" ? "X のキーワード検索" : "X のトレンド", date } },
+          )
+        }
         aria-pressed={saved}
       >
         {saved ? "保存を解除" : "保存"}
@@ -145,6 +151,7 @@ export function TrendCard({ t, report, marks, act }: { t: Trend; report: DailyRe
     <article className="card" aria-labelledby={`t-${t.id}`}>
       <div className="card-meta">
         <span className={`badge badge-${t.category}`}>{CATEGORY_LABELS[t.category]}</span>
+        {t.source === "keyword" && <span title="X のトレンドではなく、設定したキーワードで検索した最近の投稿です">キーワード検索</span>}
         {t.tweetCount !== null && <span>{formatCount(t.tweetCount)}件の投稿（24 時間）</span>}
         {interest && (
           <span className="interest" title="関心テーマとの関連（キーワード一致、または AI の関連度）。重要度ではありません。">
@@ -153,7 +160,11 @@ export function TrendCard({ t, report, marks, act }: { t: Trend; report: DailyRe
         )}
       </div>
       <h3 className="card-title" id={`t-${t.id}`}>
-        <span className="rank">{t.rank}.</span>{" "}
+        {t.source !== "keyword" && (
+          <>
+            <span className="rank">{t.rank}.</span>{" "}
+          </>
+        )}
         {search ? (
           <a href={search} {...ext}>
             {t.name}
@@ -266,6 +277,16 @@ export function TrendsPage({
   const visible = report.trends.filter((t) => !marks.hidden[t.id]);
   const interestCount = visible.filter((t) => isInterest(t, report.minRelevanceScore)).length;
   const hasAi = report.trends.some((t) => t.assessment?.assessor.provider === "bedrock");
+  const fromTrends = list.filter((t) => t.source !== "keyword");
+  const fromKeywords = list.filter((t) => t.source === "keyword");
+  const keywordNames = report.trends.filter((t) => t.source === "keyword").map((t) => t.name);
+  const cards = (ts: Trend[]) => (
+    <div className="cards">
+      {ts.map((t) => (
+        <TrendCard key={t.id} t={t} report={report} marks={marks} act={act} />
+      ))}
+    </div>
+  );
   return (
     <>
       <StatusBar status={view.status} />
@@ -274,6 +295,7 @@ export function TrendsPage({
       </h2>
       <p className="note">
         X のトレンド上位と、それぞれの代表的な公開投稿です。
+        {keywordNames.length > 0 ? `あわせて、キーワード（${keywordNames.map((k) => `「${k}」`).join("")}）で検索した最近の投稿も載せています。` : ""}
         {hasAi ? "まとめは AI（Amazon Bedrock）が代表投稿から作ったものです。" : ""}
         関連度は関心テーマ（{report.interests.map((l) => `「${l}」`).join("")}）との近さで、話題の重要性・正確性ではありません。
       </p>
@@ -283,11 +305,15 @@ export function TrendsPage({
       {list.length === 0 ? (
         <p className="empty">{report.trends.length === 0 ? "トレンドはありませんでした。" : "条件に合うトレンドはありません。"}</p>
       ) : (
-        <div className="cards">
-          {list.map((t) => (
-            <TrendCard key={t.id} t={t} report={report} marks={marks} act={act} />
-          ))}
-        </div>
+        <>
+          {fromTrends.length > 0 && cards(fromTrends)}
+          {fromKeywords.length > 0 && (
+            <>
+              <h3 className="section-title">キーワード検索</h3>
+              {cards(fromKeywords)}
+            </>
+          )}
+        </>
       )}
     </>
   );
