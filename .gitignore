@@ -29,6 +29,7 @@ crash.log
 *.tfvars
 !*.tfvars.example
 !infra/app/release.auto.tfvars
+!infra/app/schedule.auto.tfvars
 override.tf
 override.tf.json
 *_override.tf
