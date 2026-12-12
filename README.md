@@ -178,10 +178,16 @@ PREVIEW_AUTH_HASH=<npm run auth:hash の値> npm run preview   # 本番と同じ
 ```powershell
 # PowerShell（入力を画面に表示しない）
 $s = Read-Host "X Bearer Token" -AsSecureString
-$t = [Runtime.InteropServices.Marshal]::PtrToStringAuth([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s))
+$b = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)
+$t = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($b)   # Windows PowerShell 5.1 でも動く（PtrToStringAuth は 7 以降のみ）
+[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($b)
 aws ssm put-parameter --region ap-northeast-1 --name /shift-digest/x-bearer-token --type SecureString --value $t --overwrite
-Remove-Variable s, t
+Remove-Variable s, t, b
 ```
+
+AWS CLI はアプリのアカウント（Lambda と同じアカウント）のプロファイルで実行する（`--profile` か `AWS_PROFILE`）。
+`infra/bootstrap` の Permissions Boundary を変更したら（パラメーターの読み取り権限など）、アプリ層とは別に bootstrap もローカルで plan / apply する。
+反映していないとバッチは `could not read the X bearer token parameter (AccessDeniedException)` で失敗する。
 
 トークンを作り直したら同じコマンドで上書きする（Lambda の再デプロイは不要）。標準パラメーターは追加料金なし（KMS の要求料金がわずかにかかる可能性）。
 
