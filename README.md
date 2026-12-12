@@ -422,7 +422,7 @@ aws logs tail /aws/lambda/shift-digest-lambda-01 --since 1d
 
 | 目的 | 方法 |
 |---|---|
-| 定期実行だけ止める | `schedule_enabled = false` で apply |
+| 定期実行だけ止める | `infra/app/schedule.auto.tfvars` の `schedule_enabled = false` で apply（2026-12-12 から停止中） |
 | X API を止める | SSM のパラメーターを削除（実行は失敗し、前回のデータが表示され続ける）。Developer Console の支出上限でも止まる |
 | AI を止める | `BEDROCK_MODEL_ID` を空にして apply（ルールベースに戻る） |
 | 閲覧を止める | KVS の `basic-auth-sha256` を削除（全員 401） |
